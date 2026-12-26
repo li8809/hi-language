@@ -16,7 +16,7 @@
   7. `hi app run <file.hi>`、`hic app run <app_dir>` 从命令行启动（--no-open），
      HTTP 入口注入 __HI_APP__ shim、原生端点 app.info 可用
 
-用法: python3 tests/verify_app_0.1.11.py [--hi bin/hi_v0.1.18] [--hic bin/hic_v0.1.18] [-v]
+用法: python3 tests/verify_app_0.1.11.py [--hi bin/hi_v0.1.19] [--hic bin/hic_v0.1.19] [-v]
 """
 import argparse
 import json
@@ -180,8 +180,8 @@ def check_app_artifacts(d: Path, expect_html=None, expect_manifest=None):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--hi", default=str(ROOT / "bin" / ("hi_v0.1.18" + (".exe" if sys.platform == "win32" else ""))))
-    ap.add_argument("--hic", default=str(ROOT / "bin" / ("hic_v0.1.18" + (".exe" if sys.platform == "win32" else ""))))
+    ap.add_argument("--hi", default=str(ROOT / "bin" / ("hi_v0.1.19" + (".exe" if sys.platform == "win32" else ""))))
+    ap.add_argument("--hic", default=str(ROOT / "bin" / ("hic_v0.1.19" + (".exe" if sys.platform == "win32" else ""))))
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
 

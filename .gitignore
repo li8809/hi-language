@@ -1,0 +1,14 @@
+bin/
+build/
+compiler/hi-rust/target/
+compiler/hic-launcher/target/
+*.o
+*.ll
+tmp/
+
+# 桌面适配器构建产物
+adapters/tauri/src-tauri/target/
+adapters/tauri/src-tauri/binaries/
+adapters/tauri/src-tauri/gen/
+adapters/electron/node_modules/
+adapters/electron/package-lock.json

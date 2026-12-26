@@ -15,8 +15,8 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HI = os.path.join(ROOT, "bin/" + "hi_v0.1.18" + (".exe" if sys.platform == "win32" else ""))
-HIC = os.path.join(ROOT, "bin/" + "hic_v0.1.18" + (".exe" if sys.platform == "win32" else ""))
+HI = os.path.join(ROOT, "bin/" + "hi_v0.1.19" + (".exe" if sys.platform == "win32" else ""))
+HIC = os.path.join(ROOT, "bin/" + "hic_v0.1.19" + (".exe" if sys.platform == "win32" else ""))
 TMP = "/tmp/hi_known_issues"
 os.makedirs(TMP, exist_ok=True)
 

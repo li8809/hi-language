@@ -3,7 +3,7 @@
 """示例回归：examples/*.hi 用 Rust hi 与自举 hic 各跑一遍，stdout 逐字比对。
 
 用法：
-    python3 tests/verify_examples.py [--hi bin/hi_v0.1.18] [--hic bin/hic_v0.1.18] [-v]
+    python3 tests/verify_examples.py [--hi bin/hi_v0.1.19] [--hic bin/hic_v0.1.19] [-v]
 
 退出码：0 全通过；1 有差异或失败。
 """
@@ -23,8 +23,8 @@ def run(compiler, src, env):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--hi", default=str(ROOT / "bin" / ("hi_v0.1.18" + (".exe" if sys.platform == "win32" else ""))))
-    ap.add_argument("--hic", default=str(ROOT / "bin" / ("hic_v0.1.18" + (".exe" if sys.platform == "win32" else ""))))
+    ap.add_argument("--hi", default=str(ROOT / "bin" / ("hi_v0.1.19" + (".exe" if sys.platform == "win32" else ""))))
+    ap.add_argument("--hic", default=str(ROOT / "bin" / ("hic_v0.1.19" + (".exe" if sys.platform == "win32" else ""))))
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
 

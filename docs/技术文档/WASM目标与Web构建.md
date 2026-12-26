@@ -10,12 +10,12 @@
 
 ```bash
 # 1) 一条命令编译 + 用 Node 运行（输出与 native 逐字一致）
-HI_STDLIB=stdlib ./bin/hi_v0.1.18  web run examples/wasm_demo.hi
-HI_STDLIB=stdlib ./bin/hic_v0.1.18   web run examples/wasm_demo.hi
+HI_STDLIB=stdlib ./bin/hi_v0.1.19  web run examples/wasm_demo.hi
+HI_STDLIB=stdlib ./bin/hic_v0.1.19   web run examples/wasm_demo.hi
 
 # 2) 生成 Web 产物目录（app.wasm + JS 胶水 + 演示页）
-HI_STDLIB=stdlib ./bin/hi_v0.1.18  web build examples/wasm_demo.hi -o dist
-HI_STDLIB=stdlib ./bin/hic_v0.1.18   web build examples/wasm_demo.hi -o dist
+HI_STDLIB=stdlib ./bin/hi_v0.1.19  web build examples/wasm_demo.hi -o dist
+HI_STDLIB=stdlib ./bin/hic_v0.1.19   web build examples/wasm_demo.hi -o dist
 
 # 3) Node 直接运行 / 浏览器打开
 node dist/run.js

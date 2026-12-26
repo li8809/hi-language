@@ -6,7 +6,7 @@
   1. 示例        examples/*.hi 双端输出逐字一致
   2. 标准库      tests/verify_stdlib_dual_v0.1.8.py（51 模块基础用例，含 set/heap/date/log/args）
   3. 差分        tests/verify_diff_cases.py（20 个边界小程序）
-  4. hip         tests/verify_hip_v2.2.0.py（依赖递归/锁/打包/冻结/版本管理，双端一致）
+  4. hip         tests/verify_hip_v2.4.1.py（依赖递归/锁/打包/冻结/版本管理，双端一致）
   5. 自举        tests/verify_bootstrap_hic.py（A→B→C→D 固定点）
   6. 已知缺陷    tests/verify_known_issues_0.1.8.py（K1~K10 状态追踪）
   7. 原生类型    tests/verify_native_types_0.1.8.py（0.2 dict/strbuf 功能 + 隔离 + 10 万键基准）
@@ -45,7 +45,7 @@ GROUPS = [
     ("examples", "示例", [PY, "tests/verify_examples.py"]),
     ("stdlib", "标准库", [PY, "tests/verify_stdlib_dual_v0.1.8.py"]),
     ("diff", "差分", [PY, "tests/verify_diff_cases.py"]),
-    ("hip", "hip 2.2.0", [PY, "tests/verify_hip_v2.2.0.py"]),
+    ("hip", "hip 2.4.1", [PY, "tests/verify_hip_v2.4.1.py"]),
     ("bootstrap", "自举", [PY, "tests/verify_bootstrap_hic.py"]),
     ("known", "已知缺陷", [PY, "tests/verify_known_issues_0.1.8.py"]),
     ("native", "原生类型", [PY, "tests/verify_native_types_0.1.8.py"]),
@@ -63,6 +63,10 @@ GROUPS = [
     ("stdlib-cgo-py", "CGoPyStd", [PY, "tests/stdlib/verify_cgo_py_diff.py"]),
     ("stdlib-0117", "Stdlib0117", [PY, "tests/stdlib/verify_stdlib_0.1.17.py"]),
     ("regress018", "Regress018", [PY, "tests/verify_regress_0.1.18.py"]),
+    ("regress019", "Regress019(15项缺陷)", [PY, "tests/verify_regress_0.1.19.py"]),
+    ("hipremote", "hip2.4.1联网仓库", [PY, "tests/verify_hip_remote_2.4.1.py"]),
+    ("hiptwoforms", "hip2.4.1两类站点包形态", [PY, "tests/verify_hip_two_forms_2.4.1.py"]),
+    ("pkgrequests", "网站1.3.10包申请审核", [PY, "tests/verify_package_requests_1.3.10.py"]),
 ]
 
 

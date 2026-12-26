@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const VERSION: &str = "0.1.18";
+const VERSION: &str = "0.1.19";
 
 /// Windows 原生运行时兼容层（与 Rust hi 共用同一份 C 源，内嵌到启动器二进制）。
 const WIN32_COMPAT_C: &str = include_str!("../../../runtime/win32_compat.c");
@@ -35,7 +35,7 @@ const WIN32_CURL_C: &str = include_str!("../../../runtime/win32_curl.c");
 const HI_SHIM_C: &str = include_str!("../../../runtime/hi_shim.c");
 
 const HELP: &str = "\
-hic —— Hi 语言自举编译器（Hi 写 LLVM 后端）的命令行启动器 (0.1.18)
+hic —— Hi 语言自举编译器（Hi 写 LLVM 后端）的命令行启动器 (0.1.19)
 
 用法:
     hic build <file.hi> [-o <out>] [--target <triple>] [--sysroot <dir>] [--emit-obj]
@@ -88,7 +88,7 @@ fn exe_dir() -> PathBuf {
 /// 后端本体候选名（新→旧）。
 fn find_backend(dir: &Path) -> Option<PathBuf> {
     let cands = [
-        "hic_v0.1.18_body",
+        "hic_v0.1.19_body",
         "hic_v0.1.17_body",
         "hic_v0.1.16_body",
         "hic_v0.1.15_body",

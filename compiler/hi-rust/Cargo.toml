@@ -1,6 +1,6 @@
 [package]
 name = "hi"
-version = "0.1.18"
+version = "0.1.19"
 edition = "2021"
 authors = ["Hi Language Team"]
 description = "The Hi programming language compiler - Python-like syntax, C-like speed, simplified ownership"

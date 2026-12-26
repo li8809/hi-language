@@ -1,7 +1,46 @@
 # Hi 语言版本变更记录
 
-> 当前版本 **0.1.18**（编译器 `hi` = 自举编译器 `hic` = 字节码链 = Hi 语言 = 标准库）。
+> 当前版本 **0.1.19**（编译器 `hi` = 自举编译器 `hic` = 字节码链 = Hi 语言 = 标准库）。
 > 版本规则见 [`VERSION.md`](VERSION.md)；本文件只记「改了什么」，不承担版本声明职责。
+
+---
+
+## hip 2.4.1 / 官网 1.3.10（2026-12-26）：明确站点两类包形态（站点有源码 / 站点仅有记录）
+
+- **两类形态明确二分**：`/api/packages` 显式输出 `installMode`（`site-code` / `source-link`）、`hasCodeOnSite` 与 `siteFiles`；`repo` / `homepage` 仅作参考链接，不再参与模式判定。
+  - **站点有源码**（`site-code`）：完整代码就在本站，hip 直接按 `url`（zip / tar.gz / 单 `.hi`）或 `siteFiles`（经 `/api/file?path=` 取回的站内多文件清单）获取完整代码，并校验 SHA-256、自动包装 `hip.toml`；
+  - **站点仅有记录**（`source-link`）：本站只存元数据与外部 `source` 源码链接，hip 取索引数据后再按 `source`（源码归档 / git 仓库 / 单 `.hi`）去外部获取完整代码。
+- **后台与申请表单同步**：管理后台「包数据管理」与 `packages.html`「申请添加软件包数据」均新增站点形态选择、`siteFiles` 字段与对应校验；审核通过后即时写入正式 catalog。
+- **产物与回归**：`bin/hip_v2.4.1_hi`（159,224 B，md5 `9014e27f16bcbe584f3ecbf8af45fbd2`）、`bin/hip_v2.4.1_hic`（151,528 B，md5 `7544f5cd59140f69ac164a6cc9bddf2a`）；新增第 24 组 `tests/verify_hip_two_forms_2.4.1.py`（42/42，双端逐字一致、严格隔离站点服务与外部源码服务），全量回归 **25/25 通过**。
+
+---
+
+## hip 2.4.0 / 官网 1.3.9（2026-12-26）：源码链接安装、hi.hitools.org 默认域名与包数据审核
+
+- **默认域名切换**：官网域名确定为 `hi.hitools.org`，hip 默认软件仓库索引改为 `https://hi.hitools.org/api/packages`；站点、前端文案、文档与交付说明同步。
+- **源码链接安装**：网站收录标准库（`stdlib.html`）与部分第三方库记录；当第三方库仅在网站登记元数据、代码不在本站时，`/api/packages` 返回空 `url` 与 `source` 源码链接（`sourceType`/`installMode = source`），`hip install <包名>` 从索引取包数据后经源码归档（zip/tar.gz/codeload）、git 仓库（clone + checkout，GitHub 回退 codeload）或单文件 `.hi` 源码取得完整代码，并自动包装为 hip 包、递归安装依赖、写入 `hip.lock`。
+- **后台包数据管理**：管理后台新增「包数据管理」面板，可直接新增、编辑、删除包记录（含 `source`/`url`/`sha256`）并热更新正式目录快照。
+- **公众申请与管理员审核**：`packages.html` 新增「申请添加软件包数据」表单，提交至 `POST /api/package-requests` 进入待审核队列；管理员在后台「包申请审核」中通过或拒绝，通过后自动写入 `/api/packages` 与正式目录（乐观锁防覆盖），`hip install <包名>` 即时生效。
+- **产物与回归**：`bin/hip_v2.4.0_hi`（155,000 B，md5 `63059e29f907f918d68faaca94ef4f24`）、`bin/hip_v2.4.0_hic`（147,304 B，md5 `202042358cbbcdcbee70db9df06a8d0e`）；`hi` / `hic` 仍为 0.1.19，自举固定点不变。
+
+---
+
+## hip 2.3.0 / 官网 1.3.8（2026-12-26）：hip 接入类 PyPI 联网软件仓库
+
+- **按包名联网安装**：`hip install <name>`、`hip install <name>@<version|constraint>` 对接官网 `/api/packages`（类 PyPI 索引），从 `url` 下载 zip 并校验索引 `sha256`；支持 `ver_select` 的 semver 约束与精确版本兜底。
+- **依赖自动联网解析**：`[dependencies]` 未安装包先查 `--path` / `HIP_PATH`，本机缺失时自动从仓库联网拉取并递归安装；`--frozen` 按 `hip.lock` 锁定版本校验。
+- **仓库地址可配置**：`--index <url>` > `HIP_INDEX` > `hip config index <url>` > 默认 `https://hi-language.vercel.app/api/packages`；`--offline` 禁用联网；新增 `hip search --remote`、`hip doctor` 显示 `index`。
+- **官网同步 1.3.8**：`packages.html` 与前端安装命令改为 `hip install <包名>`，中英文指南更新联网仓库与配置说明；`hi` / `hic` 仍为 0.1.19，自举固定点不变。
+- **产物与回归**：`bin/hip_v2.3.0_hi`（146,408 B，md5 `9e2799df4667c6c688c2d3318abba473`）、`bin/hip_v2.3.0_hic`（138,712 B，md5 `af3b246010f9e1a9c13e0eacbfcab63d`）；新增第 23 组 `tests/verify_hip_remote_2.3.0.py`（31/31，双端一致），全量回归 **23/23 通过**。
+
+---
+
+## 0.1.19（2026-12-26）：15 项用户实测缺陷全修复 + hip 2.2.1
+
+- 编译器/核心/标准库 8 项：hic 多模块 E9 误报、hic print 列表静默错值、hi 多 Result<str,str> 推断串味、hic `not <call>` 恒真、`argv()` 共享缓冲区、json 对象数组、hic 大程序 `%LmNNN` 未定义、match 副作用 scrutinee 重复求值。
+- hip 7 项：`hip install <URL>`、连字符包名、可执行位保留、`hip new` + `pack` 相对路径产物、卸载同步清理 `hip.lock`、`hip check` entry 可选、版本串与工具链同步。
+- 版本：`hi` / `hic` / 语言 / 标准库 / 字节码链 0.1.18 → **0.1.19**；`hip` 2.2.0 → **2.2.1**；官网 1.3.6 → **1.3.7**。
+- 新增第 22 组回归 `tests/verify_regress_0.1.19.py`（15/15 专项），全量回归 **22/22 通过**；自举固定点 B==C==D，IR md5 `b75c65612b27770d8838f5890c4c21f5`（6,260,738 B）；Linux 双编译器与工具已重建，Windows PE64 保留 0.1.18 产物并注明需 Windows 环境重建。
 
 ---
 

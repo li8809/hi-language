@@ -34,8 +34,8 @@ web_bridge.c（编译期与 IR 一起链接进 wasm）
 构建命令（与 0.1.9 相同，新增绑定后**链接期自动带上 `web_bridge.c` 并导出全部顶层 def**）：
 
 ```bash
-HI_STDLIB=stdlib ./bin/hi_v0.1.18 web build app.hi -o dist
-./bin/hic_v0.1.18 web build app.hi -o dist_hic
+HI_STDLIB=stdlib ./bin/hi_v0.1.19 web build app.hi -o dist
+./bin/hic_v0.1.19 web build app.hi -o dist_hic
 node dist/run.js                 # 纯计算/无 DOM 也可在 Node 跑
 # 将 dist/ 交给任意静态服务器，在浏览器打开 index.html
 ```

@@ -12,7 +12,7 @@
   5. examples/web_todo.hi 端到端 Todo 应用（增删切换、路由过滤、localStorage 持久化）
   6. hi 与 hic 产物行为逐项一致
 
-用法: python3 tests/verify_web_0.1.10.py [--hi bin/hi_v0.1.18] [--hic bin/hic_v0.1.18] [-v]
+用法: python3 tests/verify_web_0.1.10.py [--hi bin/hi_v0.1.19] [--hic bin/hic_v0.1.19] [-v]
 """
 import argparse
 import json
@@ -245,8 +245,8 @@ def todo_browser_result(dist: Path):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--hi", default=str(ROOT / "bin" / ("hi_v0.1.18" + (".exe" if sys.platform == "win32" else ""))))
-    ap.add_argument("--hic", default=str(ROOT / "bin" / ("hic_v0.1.18" + (".exe" if sys.platform == "win32" else ""))))
+    ap.add_argument("--hi", default=str(ROOT / "bin" / ("hi_v0.1.19" + (".exe" if sys.platform == "win32" else ""))))
+    ap.add_argument("--hic", default=str(ROOT / "bin" / ("hic_v0.1.19" + (".exe" if sys.platform == "win32" else ""))))
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
 

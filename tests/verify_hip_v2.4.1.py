@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""hip 2.2.0 双端回归：依赖递归 / hip.lock / --frozen / pack / verify / 版本管理。
+"""hip 2.4.1 双端回归：依赖递归 / hip.lock / --frozen / pack / verify / 版本管理。
 
 流程：
-  - 用 hi 与 hic 分别编译 tools/hip/hip_v2.2.0.hi；
+  - 用 hi 与 hic 分别编译 tools/hip/hip_v2.4.1.hi；
   - 两端各自在独立临时目录与 HIP_HOME 下执行同一组场景；
   - 输出做路径归一化（zip 含时间戳，sha256 行归一化为 <HASH>），逐字比对。
 
 用法：
-    python3 tests/verify_hip_v2.2.0.py [--hi ...] [--hic ...] [-v]
+    python3 tests/verify_hip_v2.4.1.py [--hi ...] [--hic ...] [-v]
 """
 import argparse
 import difflib
@@ -21,7 +21,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SRC = ROOT / "tools" / "hip" / "hip_v2.2.0.hi"
+SRC = ROOT / "tools" / "hip" / "hip_v2.4.1.hi"
 
 
 def build(compiler, out, env):
@@ -172,8 +172,8 @@ EXPECT = [
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--hi", default=str(ROOT / "bin" / ("hi_v0.1.18" + (".exe" if sys.platform == "win32" else ""))))
-    ap.add_argument("--hic", default=str(ROOT / "bin" / ("hic_v0.1.18" + (".exe" if sys.platform == "win32" else ""))))
+    ap.add_argument("--hi", default=str(ROOT / "bin" / ("hi_v0.1.19" + (".exe" if sys.platform == "win32" else ""))))
+    ap.add_argument("--hic", default=str(ROOT / "bin" / ("hic_v0.1.19" + (".exe" if sys.platform == "win32" else ""))))
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
 
@@ -185,7 +185,7 @@ def main():
             out = work / f"hip_{tag}"
             r = build(compiler, out, env)
             if r.returncode != 0 or not out.exists():
-                print(f"[失败] {tag} 编译 hip_v2.2.0.hi: rc={r.returncode}")
+                print(f"[失败] {tag} 编译 hip_v2.4.1.hi: rc={r.returncode}")
                 print("  ", (r.stdout or r.stderr)[-400:])
                 return 1
             bins[tag] = out
@@ -201,16 +201,16 @@ def main():
             norm = res["hi"].replace("\\", "/") if os.name == "nt" else res["hi"]
             missing = [name for name, pat in EXPECT if pat not in norm]
             if missing:
-                print("[hip] hip 2.2.0 断言失败:", ", ".join(missing))
+                print("[hip] hip 2.4.1 断言失败:", ", ".join(missing))
                 if a.verbose:
                     print(res["hi"])
                 return 1
             n = sum(1 for ln in res["hi"].splitlines() if ln.startswith("== "))
-            print(f"[hip] hip 2.2.0 {n} 场景双端逐字一致；{len(EXPECT)} 项结果断言通过")
+            print(f"[hip] hip 2.4.1 {n} 场景双端逐字一致；{len(EXPECT)} 项结果断言通过")
             if a.verbose:
                 print(res["hi"])
             return 0
-        print("[hip] hip 2.2.0 双端存在差异：")
+        print("[hip] hip 2.4.1 双端存在差异：")
         for line in difflib.unified_diff(res["hi"].splitlines(), res["hic"].splitlines(),
                                          "hi", "hic", lineterm=""):
             print(line)

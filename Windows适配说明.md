@@ -1,5 +1,10 @@
 # Hi 语言 Windows 适配与修复说明（0.1.14 原生适配 · 0.1.18 PE64 实测）
 
+> **0.1.19 说明（2026-12-26）**：本轮 15 项缺陷修复已将 Linux 编译器/库/工具升级至 0.1.19，
+> 但当前构建环境为 Linux（无 MSVC / Windows SDK），Windows PE64 产物未重建，仍保留 `bin/*_v0.1.18.exe` 原命名。
+> 在 Windows 11 x64 按 §1 命令将版本号 `0.1.18` 替换为 `0.1.19`、`hip_v2.2.0` 替换为 `hip_v2.4.1` 即可从 0.1.19 源码重建全部 `.exe`。
+
+
 > **0.1.18（2026-12-25，Windows 实测）**：在 Windows 11 x64（Rust 1.100 + LLVM 18.1.8 + MSVC 14.44 / SDK 10.0.26100）用 0.1.18 同源码从零重建全部 Windows PE64 产物：
 > `bin\hi_v0.1.18.exe`、`bin\hic_v0.1.18.exe`、`bin\hic_v0.1.18_body.exe`、`bin\hip_v2.2.0_hi.exe` / `bin\hip_v2.2.0_hic.exe`、
 > `bin\hiide_v1.5.0_hi.exe` / `bin\hiide_v1.5.0_hic.exe`、`bin\histudio_v0.1.6.exe`（大小/md5 见 §2），已直接随 `bin/` 交付，无需用户自行重建。

@@ -3,7 +3,7 @@
 """0.2 第九步 #16 / 0.1.12：交叉编译（Android NDK / iOS）+ 移动端 APP 宿主工程验证。
 
 覆盖（双端 hi / hic）：
-  1. 版本输出 0.1.17（0.1.12 引入的交叉编译能力）
+  1. 版本输出与 VERSION.md 当前版本一致（0.1.12 引入的交叉编译能力）
   2. 原生交叉编译 `--target <triple> --emit-obj`：Android arm64 / armv7 产出 ELF 正确架构，
      iOS arm64 / 模拟器 x86_64 产出 Mach-O 正确架构
   3. NDK sysroot 探测（假 NDK 树 + HI_LINKER 记录参数）：-target 补 API 级别、--sysroot、
@@ -16,7 +16,7 @@
   7. hi_app_bridge.js 双平台分支（Node vm）：Android hiNative.call、iOS prompt 同步桥
   8. 非法目标与 web build --target 拒绝
 
-用法: python3 tests/verify_cross_0.1.12.py [--hi bin/hi_v0.1.18] [--hic bin/hic_v0.1.18] [-v]
+用法: python3 tests/verify_cross_0.1.12.py [--hi bin/hi_v0.1.19] [--hic bin/hic_v0.1.19] [-v]
 """
 import argparse
 import json
@@ -112,8 +112,8 @@ def fake_linker(tmp):
 def main():
     global VERBOSE
     ap = argparse.ArgumentParser()
-    ap.add_argument("--hi", default=str(ROOT / "bin" / ("hi_v0.1.18" + (".exe" if sys.platform == "win32" else ""))))
-    ap.add_argument("--hic", default=str(ROOT / "bin" / ("hic_v0.1.18" + (".exe" if sys.platform == "win32" else ""))))
+    ap.add_argument("--hi", default=str(ROOT / "bin" / ("hi_v0.1.19" + (".exe" if sys.platform == "win32" else ""))))
+    ap.add_argument("--hic", default=str(ROOT / "bin" / ("hic_v0.1.19" + (".exe" if sys.platform == "win32" else ""))))
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
     VERBOSE = args.verbose
@@ -125,7 +125,11 @@ def main():
         # 1. 版本
         v1 = run([hi, "--version"]).stdout.strip()
         v2 = run([hic, "--version"]).stdout.strip()
-        check("version/0.1.18", "0.1.18" in v1 and "0.1.18" in v2, f"{v1} | {v2}")
+        import re
+        ver_txt = (ROOT / "VERSION.md").read_text(encoding="utf-8")
+        m = re.search(r"当前版本（(\d+\.\d+\.\d+)）", ver_txt)
+        cur_ver = m.group(1) if m else "0.1.19"
+        check(f"version/{cur_ver}", cur_ver in v1 and cur_ver in v2, f"{v1} | {v2}")
 
         # 2. 双端 --emit-obj 架构（Android ELF / iOS Mach-O）
         targets = [

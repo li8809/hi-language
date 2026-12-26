@@ -3,15 +3,15 @@
 """一键三端比对：Python 参考 / hi(Rust) / hic，对同一复杂程序的输出逐字一致。
 
 用法: python3 tests/verify_triple_complex.py
-依赖: bin/hi_v0.1.18、bin/hic_v0.1.18、examples/complex_triple_test.{hi,py}
+依赖: bin/hi_v0.1.19、bin/hic_v0.1.19、examples/complex_triple_test.{hi,py}
 """
 import os
 import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HI = os.path.join(ROOT, "bin/" + "hi_v0.1.18" + (".exe" if sys.platform == "win32" else ""))
-HIC = os.path.join(ROOT, "bin/" + "hic_v0.1.18" + (".exe" if sys.platform == "win32" else ""))
+HI = os.path.join(ROOT, "bin/" + "hi_v0.1.19" + (".exe" if sys.platform == "win32" else ""))
+HIC = os.path.join(ROOT, "bin/" + "hic_v0.1.19" + (".exe" if sys.platform == "win32" else ""))
 SRC = os.path.join(ROOT, "examples/complex_triple_test.hi")
 PY = os.path.join(ROOT, "examples/complex_triple_test.py")
 STDLIB = os.path.join(ROOT, "stdlib")

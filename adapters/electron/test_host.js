@@ -15,7 +15,7 @@ const cases = [];
 function t(name, fn) { cases.push([name, fn]); }
 
 t('findBin(hi) 命中当前 0.1.18 二进制', () => {
-  const p = H.findBin(['hi_v0.1.18', 'hi'], 'HI_BIN');
+  const p = H.findBin(['hi_v0.1.19', 'hi'], 'HI_BIN');
   assert.ok(fs.existsSync(p), '未找到二进制: ' + p);
   assert.ok(/hi(_v0\.1\.\d+)?(\.exe)?$/.test(p), '命中路径异常: ' + p);
 });

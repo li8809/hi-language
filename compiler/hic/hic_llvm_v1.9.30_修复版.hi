@@ -1161,8 +1161,10 @@ def expand_logic(src: str) -> str:
             re = kp
             rep = ""
             if kwhich == 3:
-                # not X -> ((X) == 0)
-                re = lg_atom_right(clone(code), kp + 4)
+                # 0.1.19 BUG-004: 原用 lg_atom_right 只取标识符原子，
+                # `not f(args)` 被截成 `not f`，参数留在括号外导致恒真。
+                # 改用边界扫描取完整表达式（含调用实参/下标/比较）。
+                re = lg_scan_right(clone(code), kp + 4)
                 atom = substr_new(clone(code), kp + 4, re - (kp + 4))
                 rp = concat("((", atom)
                 rp = concat(rp, ") == 0)")
@@ -3583,6 +3585,7 @@ def typecheck(src: str, EXT: [str], EXTN: int) -> int:
     errors += tc_check_elif(clone(src))
     # 0.1.17: 明确拒绝 hi/hic 均不支持的切片与三元语法，避免静默错编译
     errors += tc_check_unsupported_syntax(clone(src))
+    errors += tc_check_print_args(clone(src))
     # v0.1.7 [E10]: 未定义函数调用
     errors += tc_check_calls(clone(src), EXT, EXTN)
     # 0.1.18：块级作用域与未声明实参检查（与 Rust hi 的词法块作用域对齐）
@@ -3615,9 +3618,14 @@ def tc_check_unsupported_syntax(src: str) -> int:
                     codeend = q
             q += 1
         # 登记 str 变量（字面量赋值或 : str 标注），用于识别字符串下标
+        # 0.1.19 BUG-001: SNAM 原先跨全文件（含所有 use 的 stdlib 模块）累积，
+        # 某模块的 str 变量名与另一模块的 [T] 下标变量名重名时误报 E9。
+        # 按函数边界重置，保持检查范围与词法作用域一致。
         p0 = 0
         while p0 < codeend and byte(t, p0) == 32:
             p0 += 1
+        if p0 == 0 and starts_at(clone(t), 0, "def ") == 1:
+            NSN = 0
         q0 = p0
         while q0 < codeend and (tc_isalnum(byte(t, q0)) == 1 or byte(t, q0) == 95):
             q0 += 1
@@ -3694,6 +3702,127 @@ def tc_check_unsupported_syntax(src: str) -> int:
                                 if c != 32 and c != 9:
                                     seen_code = 1
             k += 1
+        i += 1
+    return errors
+
+# 0.1.19 BUG-002: 与 Rust hi 对齐，拒绝直接 print 列表/数组值。
+# 旧版 hic 把列表句柄按 i64 打印成 `1`，属静默错误；这里在源码类型检查阶段
+# 识别 `[...]` 字面量与 `[T]` 变量并报 [TYPECK][E4]，与 hi 的错误行为一致。
+def tc_print_arg_is_list(arg: str, LVN: [str], NLV: int) -> int:
+    t = tc_trim(clone(arg))
+    if len(t) == 0:
+        return 0
+    if byte(t, 0) == 91:
+        return 1
+    pure = 1
+    k = 0
+    while k < len(t):
+        if tc_isalnum(byte(t, k)) != 1 and byte(t, k) != 95:
+            pure = 0
+        k += 1
+    if pure == 0:
+        return 0
+    k = 0
+    while k < NLV:
+        if seq(LVN[k], t) == 1:
+            return 1
+        k += 1
+    return 0
+
+def tc_check_print_args(src: str) -> int:
+    n = len(src)
+    errors = 0
+    LVN: [str] = list_new(4096)
+    NLV = 0
+    i = 0
+    while i < n:
+        st = i
+        while i < n and byte(src, i) != 10:
+            i += 1
+        t = tc_trim(substr_new(clone(src), st, i - st))
+        codeend = len(t)
+        q = 0
+        inq = 0
+        while q < codeend:
+            if byte(t, q) == 34:
+                if inq == 1:
+                    inq = 0
+                else:
+                    inq = 1
+            else:
+                if inq == 0 and byte(t, q) == 35:
+                    codeend = q
+            q += 1
+        code = substr_new(clone(t), 0, codeend)
+        p0 = 0
+        while p0 < codeend and byte(code, p0) == 32:
+            p0 += 1
+        if p0 == 0 and starts_at(clone(code), 0, "def ") == 1:
+            NLV = 0
+        else:
+            if p0 < codeend and tc_isalpha(byte(code, p0)) == 1:
+                e = p0
+                while e < codeend and (tc_isalnum(byte(code, e)) == 1 or byte(code, e) == 95):
+                    e += 1
+                r = e
+                while r < codeend and (byte(code, r) == 32 or byte(code, r) == 9):
+                    r += 1
+                islist = 0
+                if r + 1 < codeend and byte(code, r) == 58 and byte(code, r + 1) == 91:
+                    islist = 1
+                else:
+                    if r < codeend and byte(code, r) == 61:
+                        rr = r + 1
+                        while rr < codeend and (byte(code, rr) == 32 or byte(code, rr) == 9):
+                            rr += 1
+                        if rr < codeend and byte(code, rr) == 91:
+                            islist = 1
+                if islist == 1 and NLV < 4096:
+                    LVN[NLV] = substr_new(clone(code), p0, e - p0)
+                    NLV += 1
+            pp = tc_find(clone(code), "print(")
+            if pp > 0:
+                prev = byte(code, pp - 1)
+                if tc_isalnum(prev) == 1 or prev == 95:
+                    pp = -1
+            if pp >= 0:
+                lp = pp + 5
+                depth = 1
+                j = lp + 1
+                argst = j
+                bad = 0
+                while j < codeend and depth > 0:
+                    c = byte(code, j)
+                    if c == 34:
+                        j += 1
+                        while j < codeend and byte(code, j) != 34:
+                            if byte(code, j) == 92:
+                                j += 1
+                            j += 1
+                        j += 1
+                    else:
+                        if c == 40:
+                            depth += 1
+                            j += 1
+                        else:
+                            if c == 41:
+                                if depth == 1:
+                                    if tc_print_arg_is_list(substr_new(clone(code), argst, j - argst), LVN, NLV) == 1:
+                                        bad = 1
+                                depth -= 1
+                                j += 1
+                            else:
+                                if c == 44 and depth == 1:
+                                    if tc_print_arg_is_list(substr_new(clone(code), argst, j - argst), LVN, NLV) == 1:
+                                        bad = 1
+                                    argst = j + 1
+                                    j += 1
+                                else:
+                                    j += 1
+                if bad == 1:
+                    errors += 1
+                    print("[TYPECK][E4] print 不支持直接打印该类型的值（仅支持 int/float/bool/str）: ")
+                    print(clone(t))
         i += 1
     return errors
 
@@ -7631,7 +7760,24 @@ def mh_make_cond(expr: str, pat: str) -> str:
         opos = mh_put_cond_term(clone(out), opos, clone(expr), pat)
     return sb_end(clone(out), opos)
 
+# 0.1.19 BUG-008: match scrutinee 仅含标识符时保持内联（避免 str 变量 move），
+# 否则（含函数调用/算术等副作用表达式）先求值一次到临时变量，杜绝重复求值。
+def mh_is_plain_ident(s: str) -> int:
+    t = mh_trim(clone(s))
+    if len(t) == 0:
+        return 0
+    k = 0
+    while k < len(t):
+        c = byte(t, k)
+        if tc_isalnum(c) != 1 and c != 95:
+            return 0
+        k += 1
+    return 1
+
 def expand_match(src: str) -> str:
+    return expand_match_tag(clone(src), "")
+
+def expand_match_tag(src: str, tag: str) -> str:
     n = len(src)
     if ar_find(clone(src), "match ") < 0:
         return clone(src)
@@ -7723,7 +7869,7 @@ def expand_match(src: str) -> str:
             end = block_end
             if h + 1 < lim:
                 end = hidx[h + 1]
-            bodies[h] = expand_match(mh_dedent_body(clone(lines), start, end))
+            bodies[h] = expand_match_tag(mh_dedent_body(clone(lines), start, end), concat(tag, concat("_", i2s(i))))
             h += 1
         if lim == 0:
             opos = mh_put_noop(clone(out), opos, bind)
@@ -7736,6 +7882,15 @@ def expand_match(src: str) -> str:
             else:
                 inner_indent = bind + nonwild_n * 4
                 cur = ""
+                # 0.1.19 BUG-008: 带副作用的 scrutinee 先求值一次
+                if mh_is_plain_ident(clone(expr)) == 0:
+                    mtmp = concat("__hi_match_s", concat(tag, concat("_", i2s(i))))
+                    opos = mh_put_spaces(clone(out), opos, bind)
+                    opos = sb_put(clone(out), opos, clone(mtmp))
+                    opos = sb_put(clone(out), opos, " = ")
+                    opos = sb_put(clone(out), opos, clone(expr))
+                    opos = sb_nl(clone(out), opos)
+                    expr = clone(mtmp)
                 if nonwild_n < lim and len(bodies[lim - 1]) > 0:
                     cb = alloc_bytes(len(bodies[lim - 1]) * 4 + (len(bodies[lim - 1]) + 16) * (inner_indent + 8) + 8192)
                     cpos = mh_shift_body(clone(cb), 0, bodies[lim - 1], inner_indent)
@@ -14696,11 +14851,13 @@ def main():
     src = expand_listfor(src)
     sn = len(src)
     # ---- 词法分析 ----
-    TK: [int] = list_new(300000)
-    TV: [int] = list_new(300000)
-    TT: [str] = list_new(300000)
-    TX: [str] = list_new(300000)
-    TL: [int] = list_new(300000)
+    # 0.1.19 BUG-007: 0.1.19 本体源码增大后 token 数跨过 300000，
+    # 扩大词法表容量以维持自举固定点。
+    TK: [int] = list_new(600000)
+    TV: [int] = list_new(600000)
+    TT: [str] = list_new(600000)
+    TX: [str] = list_new(600000)
+    TL: [int] = list_new(600000)
     TP: [int] = list_new(4)
     cnt = 0
     ntx = 0
@@ -15707,6 +15864,11 @@ def main():
     _g3 = ctx[1]
     _g3 += 1
     ctx[1] = _g3
+    # 0.1.19 BUG-005: argv(i) 返回独立副本，避免指向 C argv 共享缓冲区
+    IRL[ctx[1]] = "declare ptr @strdup(ptr)"
+    _g3b = ctx[1]
+    _g3b += 1
+    ctx[1] = _g3b
     # v1.9.28 CAT-HELPER: 精确分配 strlen(a)+strlen(b)+1 的拼接辅助函数。
     # 原实现每次 concat 都 malloc(4096)，自举编译自身时内存爆到 OOM。
     IRL[ctx[1]] = "define ptr @hi_cat2(ptr %c2a, ptr %c2b) {"
@@ -16216,21 +16378,23 @@ def main():
     # ---- 函数预扫描 v0.8 ----
     # FN=函数名 FAR=参数个数 FPA=参数名(16/函数) FPT=参数IR类型 FRT=返回IR类型
     # FST=函数体起始token FEN=函数体结束token(下一个def或cnt)
-    FN: [str] = list_new(512)
+    # 0.1.19 BUG-007: 函数表从 512 扩到 32768（参数表 524288），
+    # 较大程序（多 use 模块 + 大量函数）不再列表下标越界。
+    FN: [str] = list_new(32768)
     # v1.9.27 RESERVED: 实际发射到 IR 的函数名（冲突时加 _hi 后缀）
-    USN: [str] = list_new(512)
-    FAR: [int] = list_new(512)
-    FPA: [str] = list_new(8192)
-    FPT: [str] = list_new(8192)
+    USN: [str] = list_new(32768)
+    FAR: [int] = list_new(32768)
+    FPA: [str] = list_new(524288)
+    FPT: [str] = list_new(524288)
     # #11 参数类别（0=标量 1=float 2=str 3=列表），spawn 传对象时按类别复制
-    FPK: [int] = list_new(8192)
-    FRT: [str] = list_new(512)
+    FPK: [int] = list_new(524288)
+    FRT: [str] = list_new(32768)
     # v1.9.27 BOOLRET: 1 表示该函数返回 bool（IR 用 i64，但表达式类型要标 bool）
-    FRB: [int] = list_new(512)
-    FST: [int] = list_new(512)
-    FEN: [int] = list_new(512)
+    FRB: [int] = list_new(32768)
+    FST: [int] = list_new(32768)
+    FEN: [int] = list_new(32768)
     # v6.0 BODY-FFI: 1=extern（只发 declare，不发 define 体）
-    ISEXT: [int] = list_new(512)
+    ISEXT: [int] = list_new(32768)
     nf = 0
     _ei = 0
     while _ei < EXTN:
@@ -16411,9 +16575,9 @@ def main():
                 # 这里在 LendN 之前补发所有未闭合块标签：先按内层优先的顺序
                 # 收集到 CLB/CLN 数组，再逐个发射，相邻 label 间用 br 串联
                 # （LLVM 不允许连续 label 而无终止指令）。
-                CLB: [int] = list_new(4096)
-                CLN: [int] = list_new(4096)
-                CLPRE: [str] = list_new(4096)
+                CLB: [int] = list_new(ni + nw + 64)
+                CLN: [int] = list_new(ni + nw + 64)
+                CLPRE: [str] = list_new(ni + nw + 64)
                 ncl = 0
                 _clw = 0
                 while _clw < nw:
@@ -16423,8 +16587,16 @@ def main():
                         ncl += 1
                         WON[_clw] = 0
                     _clw += 1
-                # 按 IL 从大到小（内层先）补 if 的 Lm
-                _depth = 512
+                # 0.1.19 BUG-007: 原先固定 _depth = 512，IL（全局 if 编号）
+                # 超过 512 的未闭合块不会被补发 Lm，LLVM 报 use of undefined value '%LmNNN'。
+                # 改为按本程序实际最大 IL 起扫。
+                _maxd = 0
+                _md = 0
+                while _md < ni:
+                    if IL[_md] > _maxd:
+                        _maxd = IL[_md]
+                    _md += 1
+                _depth = _maxd
                 while _depth >= 0:
                     _cli = 0
                     while _cli < ni:
@@ -17885,7 +18057,17 @@ def main():
                                                 _c15k = ctx[1]
                                                 _c15k += 1
                                                 ctx[1] = _c15k
-                                                res = c15res
+                                                # 0.1.19 BUG-005: strdup 一份独立字符串，
+                                                # 后续 argv(i) / 运行时调用不会覆写先前取值。
+                                                _c15d = ctx[0]
+                                                _c15d += 1
+                                                ctx[0] = _c15d
+                                                c15dup = concat("%t", i2s(ctx[0]))
+                                                IRL[ctx[1]] = concat(concat(concat(c15dup, " = call ptr @strdup(ptr "), c15res), ")")
+                                                _c15dl = ctx[1]
+                                                _c15dl += 1
+                                                ctx[1] = _c15dl
+                                                res = c15dup
                                                 resty = 3
                                             # v1.9.16 C4: bif 16 read_file(path) -> str(ptr)
                                             # v0.1.6 RFSAFE: 改走运行时 @hi_read_file。旧版在 fopen

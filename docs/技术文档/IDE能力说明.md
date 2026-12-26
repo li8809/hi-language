@@ -1,12 +1,12 @@
 # IDE 能力说明（HiStudio 0.1.6 / HiIDE 1.5.0）
 
 > Hi 项目提供两个 IDE：
-> - **HiStudio**：桌面 IDE（Rust / egui 原生，`ide/histudio-rs/`），Linux 二进制 `bin/histudio_v0.1.6`，Windows 二进制 `bin/histudio_v0.1.6.exe`（2026-12-25 随 0.1.18 一起重建，均已随包提供）。
+> - **HiStudio**：桌面 IDE（Rust / egui 原生，`ide/histudio-rs/`），Linux 二进制 `bin/histudio_v0.1.6`，Windows 二进制 `bin/histudio_v0.1.6.exe`（2026-12-25 随 0.1.19 一起重建，均已随包提供）。
 > - **HiIDE**：纯 Hi 编写的终端 IDE（`tools/hiide/src/hiide_v1.5.0.hi`，逻辑版本 **1.5.0**），
->   二进制 `bin/hiide_v1.5.0_hi`（0.1.18 `hi` 编译）/ `bin/hiide_v1.5.0_hic`（0.1.18 `hic` 编译）；Windows 为 `bin/hiide_v1.5.0_hi.exe` / `bin/hiide_v1.5.0_hic.exe`（已随包提供；Windows 下 `paths` 按 `argv(0)` 后缀优先探测 `.exe` 编译器）。
+>   二进制 `bin/hiide_v1.5.0_hi`（0.1.19 `hi` 编译）/ `bin/hiide_v1.5.0_hic`（0.1.19 `hic` 编译）；Windows 为 `bin/hiide_v1.5.0_hi.exe` / `bin/hiide_v1.5.0_hic.exe`（已随包提供；Windows 下 `paths` 按 `argv(0)` 后缀优先探测 `.exe` 编译器）。
 > - **旧版清理**：过期 IDE 二进制与旧源码（`histudio_v0.1.2~0.1.5`、`hiide_v1.2/v1.3/v1.4.x`、`tools/histudio/histudio_v1.0.hi` 早期原型等）**不再随当前干净包分发**。
 >
-> IDE 与编译器各自独立编号，不随编译器版本（0.1.18）联动，见根目录 [`VERSION.md`](../../VERSION.md)。
+> IDE 与编译器各自独立编号，不随编译器版本（0.1.19）联动，见根目录 [`VERSION.md`](../../VERSION.md)。
 
 ## 一、HiStudio 0.1.6
 
@@ -30,7 +30,7 @@
 
 - **源码格式化**：新增「编辑 → 格式化代码」菜单项与 `Ctrl+Shift+F` 快捷键（调用纯函数 `format_code`：行首 Tab 转 4 空格、去行尾空白与 CR、非空文件末尾补换行），格式化后可使用 egui 内建 `Ctrl+Z` 撤销。
 - **关键字高亮对齐 0.1.16**：新增 `match` / `case` / `enum` / `fn` / `elif` / `True` / `False` 等，移除语言不存在的 `let`；类型表补充 `i64`。
-- **默认编译器（0.1.18 更新）**：候选优先 `hi_v0.1.18` / `hic_v0.1.18`（查找可执行文件同目录、上级 `../bin` 与当前目录 `bin/`，Windows 自动补 `.exe`），回退通用名 `hi` / `hic`（同目录、`../bin`、`bin/` 及 PATH），不再引用 `hic_v7.2` / `hi_v0.1.12` 等旧文件名；`stdlib` 自动查找新增可执行文件上级 `../stdlib`（使放在 `bin/` 的 `histudio_v0.1.6` 直接找到 `<root>/stdlib`）。Linux 已用 Rust release 实机重编 `bin/histudio_v0.1.6`。
+- **默认编译器（0.1.19 更新）**：候选优先 `hi_v0.1.19` / `hic_v0.1.19`（查找可执行文件同目录、上级 `../bin` 与当前目录 `bin/`，Windows 自动补 `.exe`），回退通用名 `hi` / `hic`（同目录、`../bin`、`bin/` 及 PATH），不再引用 `hic_v7.2` / `hi_v0.1.12` 等旧文件名；`stdlib` 自动查找新增可执行文件上级 `../stdlib`（使放在 `bin/` 的 `histudio_v0.1.6` 直接找到 `<root>/stdlib`）。Linux 已用 Rust release 实机重编 `bin/histudio_v0.1.6`。
 - **测试**：`cargo test --release` 8/8 通过（6 项符号索引测试 + 2 项格式化单测）。
 
 ### 0.1.5 变更（历史）
@@ -104,14 +104,14 @@
 | `fmt` | 源码格式化：行首 Tab 展开为 4 空格、去除行尾空白，处理后可直接 `check` / `run` |
 | `append <text>` 改进 | 保留命令词之后的前导空格缩进（`append     s = 0` 可直接写入 4 空格缩进，不必改用 `line`） |
 | 高亮与补全更新 | 关键字表对齐 0.1.16（补 `match`/`case`/`enum`/`True`/`False`/`extern`/`spawn` 等，移除 `pass`/`import`）；补全词表加入 `undo`/`rename`/`fmt` 及常用标准库函数 |
-| 编译器探测 | 自动优先 `hi_v0.1.18` / `hic_v0.1.18`（查找同目录、`bin/`、`../bin` 及 `.exe` 变体），回退通用 `hi`/`hic` 与 `PATH`，支持 `HI`/`HIC`/`HI_STDLIB` 环境变量与命令行参数覆盖 |
+| 编译器探测 | 自动优先 `hi_v0.1.19` / `hic_v0.1.19`（查找同目录、`bin/`、`../bin` 及 `.exe` 变体），回退通用 `hi`/`hic` 与 `PATH`，支持 `HI`/`HIC`/`HI_STDLIB` 环境变量与命令行参数覆盖 |
 
 - 双端构建产物：`bin/hiide_v1.5.0_hi` / `bin/hiide_v1.5.0_hic`，脚本化会话（含连续撤销、整词重命名、格式化、编译运行）输出**逐字节一致**。
 
 ### 1.4.1 变更（历史）
 
-- **随包编译器探测（0.1.18 更新）**：优先探测同目录、`bin/`、`../bin` 下的 `hi_v0.1.18` / `hic_v0.1.18`（Windows 为 `.exe`），其次回退通用名 `hi` / `hic` 与环境变量 `HI`/`HIC`；`paths` 命令可查看解析结果。
-- **产物**：`bin/hiide_v1.5.0_hi` / `bin/hiide_v1.5.0_hic`（均由 0.1.18 工具链双端重编，会话输出逐字一致）；Windows 按构建命令生成 `bin\hiide_v1.5.0_hi.exe` / `bin\hiide_v1.5.0_hic.exe`。
+- **随包编译器探测（0.1.19 更新）**：优先探测同目录、`bin/`、`../bin` 下的 `hi_v0.1.19` / `hic_v0.1.19`（Windows 为 `.exe`），其次回退通用名 `hi` / `hic` 与环境变量 `HI`/`HIC`；`paths` 命令可查看解析结果。
+- **产物**：`bin/hiide_v1.5.0_hi` / `bin/hiide_v1.5.0_hic`（均由 0.1.19 工具链双端重编，会话输出逐字一致）；Windows 按构建命令生成 `bin\hiide_v1.5.0_hi.exe` / `bin\hiide_v1.5.0_hic.exe`。
 
 ### 1.4.0 新增命令
 
@@ -132,8 +132,8 @@
 - **Windows x64 适配**：HiIDE 不再依赖 `printf` / `read` / `ls` / `grep` 与 `/tmp`——读命令改 `hi_shim_read_line`（EOF 视为 `quit`），
   `check` / `build` / `run` 经 `hi_shim_exec_out`（`2>&1`）把日志写到系统临时目录，`list` 用垫片 `dir_list`，`grep_workspace` 为纯 Hi 遍历，
   Windows 构建产物自动带 `.exe` 后缀；Windows 下 `paths` 优先 `.exe` 编译器，会话行为与 Linux 逐字一致（`tests/verify_ide_0.1.14.py` 双端通过）。
-- **Windows 当前构建**：`ide/histudio-rs` 在 Windows 上 `cargo build --release` 构建并复制为 `bin\histudio_v0.1.6.exe`（默认编译器候选优先 `hi_v0.1.18.exe` / `hic_v0.1.18.exe`）；
-  `tests/verify_ide_0.1.14.py` 校验二进制含版本与格式化标识；Electron 宿主桥候选名为 `hi_v0.1.18` / `hi` 与 `hic_v0.1.18` / `hic`（自动按平台补 `.exe`）。
+- **Windows 当前构建**：`ide/histudio-rs` 在 Windows 上 `cargo build --release` 构建并复制为 `bin\histudio_v0.1.6.exe`（默认编译器候选优先 `hi_v0.1.18.exe` / `hic_v0.1.18.exe`（Windows 重建后为 0.1.19））；
+  `tests/verify_ide_0.1.14.py` 校验二进制含版本与格式化标识；Electron 宿主桥候选名为 `hi_v0.1.19` / `hi` 与 `hic_v0.1.19` / `hic`（自动按平台补 `.exe`）。
 
 ## 三、断点调试（未实现）
 

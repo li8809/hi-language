@@ -102,7 +102,7 @@ pub async fn hi_run_file(app: AppHandle, path: String) -> Result<serde_json::Val
 #[tauri::command]
 pub async fn hi_version(app: AppHandle) -> Result<serde_json::Value, String> {
     let hi = version_of(&app, "hi").await?;
-    // 打进包里的 hic 是原生本体（hic_v0.1.18_body），它不实现 --version；
+    // 打进包里的 hic 是原生本体（hic_v0.1.19_body），它不实现 --version；
     // 读不到合法版本号时沿用 hi 的版本（两者逻辑版本始终一致）。
     let mut hic = version_of(&app, "hic").await.unwrap_or_default();
     if !hic.contains("0.1.") {

@@ -244,7 +244,7 @@ open(test_path, "w", encoding="utf-8", newline="\n").write(src)
 
 _EXE = ".exe" if os.name == "nt" else ""
 outputs = {}
-for name, binname in [("hi", "hi_v0.1.18" + _EXE), ("hic", "hic_v0.1.18" + _EXE)]:
+for name, binname in [("hi", "hi_v0.1.19" + _EXE), ("hic", "hic_v0.1.19" + _EXE)]:
     p = subprocess.run([R + "/bin/" + binname, "run", test_path], env=env, capture_output=True, text=True, timeout=120)
     if p.returncode != 0:
         print(f"[{name}] FAILED rc={p.returncode}\nSTDERR:\n{p.stderr}\nSTDOUT:\n{p.stdout[:2000]}")

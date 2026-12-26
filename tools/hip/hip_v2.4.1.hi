@@ -1,20 +1,21 @@
-# hip —— Hi 语言包管理器（v2.1，纯 Hi 编写）
+# hip —— Hi 语言包管理器（v2.4.1，纯 Hi 编写）
 #
-# 定位：本地包管理器（无注册中心）+ 离线分发（pack/install zip）+ 依赖与锁。
+# 定位：本地包管理 + 联网软件仓库（类 PyPI，对接官网 /api/packages）+ 源码链接安装 + 离线分发（pack/install zip）+ 依赖与锁。
 # 包以目录形式存放：$HIP_HOME/packages/<name>-<semver>/，含 hip.toml 与入口 <name>.hi。
 #
-# 命令（v2.0 全部保留，v2.1 新增见 ★）：
+# 命令（v2.0 全部保留，v2.1 新增见 ★，v2.3 联网仓库见 ●，v2.4 两类包形态见 ◆）：
 #   hip new <name> [dir]              建包（清单 + 入口）
 #   hip init [name] [dir]             只生成 hip.toml
-#   hip install <dir|zip> [--frozen] [--path <dir>]   安装（★ 支持 zip、递归装依赖、写 hip.lock）
+#   hip install <dir|zip|URL|name[@ver]> [--frozen] [--path <dir>] [--index <url>] [--offline]
+#                                     安装（★ zip/URL；● 按包名从仓库联网安装；◆ 站点有源码直接取码，站点仅有记录按 source 取码）
 #   hip remove <name> [version]       卸载
 #   hip list [--all]                  列出已安装包（★ --all 按包名分组显示全部版本与激活版本）
 #   hip info <name>                   包信息（最高版本）
-#   hip search <keyword>              搜索已安装包
+#   hip search <keyword> [--remote]   搜索已安装包（● --remote 搜索联网仓库）
 #   hip check [manifest]              校验清单
 #   hip paths                         输出「每个包激活版本」目录（★ 遵循 hip pin）
 #   hip resolve <name> [constraint]   解析入口 .hi
-#   hip config [key] [value]          查询/设置配置
+#   hip config [key] [value]          查询/设置配置（● index=<url> 设置默认仓库）
 #   hip doctor                        环境自检
 #   hip pack <dir> [-o out.zip]       ★ 打包为 zip 并打印 sha256
 #   hip verify                        ★ 按 hip.lock 校验已安装包的内容哈希
@@ -24,13 +25,17 @@
 #   hip outdated                      ★ 对比 hip.lock 与激活版本
 #   hip --version | -h
 #
-# 依赖解析：hip install 会读取 [dependencies]，若依赖未安装，则在本机源码目录里找：
-#   --path <dir> / 环境变量 HIP_PATH（冒号分隔多个根），根下 <name>/hip.toml 即候选，
-#   版本需满足约束；按依赖优先的顺序安装。找不到则报错并中止。
+# 依赖解析：hip install 会读取 [dependencies]，若依赖未安装，先在本机源码目录里找：
+#   --path <dir> / 环境变量 HIP_PATH（冒号分隔多个根），根下 <name>/hip.toml 即候选；
+#   本机找不到时，● 自动从联网仓库按包名与版本约束下载安装（--offline 可禁用）。
+# 仓库地址：--index <url> > 环境变量 HIP_INDEX > $HIP_HOME/config.txt 的 index= > 默认 https://hi.hitools.org/api/packages。
+#   仓库需提供类 PyPI 的 GET /api/packages?name=<name>（返回 latest/versions/installMode/hasCodeOnSite/url/siteFiles/source/sha256）；
+#   ◆ 站点分两种形态：installMode=site-code（本站有源码：url 归档/单 .hi 或 siteFiles 清单）；
+#     installMode=source-link（本站仅有记录、代码不在本站：按 source 归档/git 仓库/单 .hi 获取完整代码）。
 # 锁文件：安装成功后更新当前目录 hip.lock（每行 `name version sha256`，按 name 排序）；
 #   `--frozen` 不修改锁，只按锁校验版本与内容哈希，不一致即失败。
 # 约定：HIP_HOME 环境变量优先，缺省 $HOME/.hip。
-# 依赖 stdlib：string / path / env / dir / semver / toml。
+# 依赖 stdlib：string / path / env / dir / semver / toml / sha256 / net / json。
 
 use "string"
 use "path"
@@ -39,6 +44,8 @@ use "dir"
 use "semver"
 use "toml"
 use "sha256"
+use "net"
+use "json"
 
 # ---------- 运行时垫片（跨平台文件系统 / 环境变量 / 子进程，见 runtime/hi_shim.c） ----------
 extern "hi_shim_is_windows" hip_shim_is_win() -> int
@@ -152,6 +159,18 @@ def _pins_path() -> str:
 
 # ---------- 版本 ----------
 
+# 0.1.19 BUG-010: 从右向左找「-数字」分界，支持含连字符的包名（如 grade-cli-1.0.0）。
+def _pkg_sep(d: str) -> int:
+    n = len(d)
+    i = n - 2
+    while i >= 0:
+        if byte(d, i) == 45:
+            c = byte(d, i + 1)
+            if c >= 48 and c <= 57:
+                return i
+        i -= 1
+    return -1
+
 def ver_list(name: str) -> str:
     pd = pkg_dir()
     data = dir_list(clone(pd))
@@ -168,7 +187,7 @@ def ver_list(name: str) -> str:
                 c = byte(d, len(pre))
                 if c >= 48 and c <= 57:
                     names[cnt] = clone(d)
-                    p0 = str_find(clone(d), "-")
+                    p0 = _pkg_sep(clone(d))
                     vers[cnt] = str_sub(clone(d), p0 + 1, len(d) - p0 - 1)
                     cnt += 1
         free_str(d)
@@ -203,7 +222,7 @@ def best_version(name: str) -> str:
         return ""
     last = _line_at(clone(data), n - 1)
     vlen = len(last)
-    p = str_find(clone(last), "-")
+    p = _pkg_sep(clone(last))
     if p < 0:
         return clone(last)
     v = str_sub(last, p + 1, vlen - p - 1)
@@ -218,7 +237,7 @@ def _installed_ok(name: str, con: str) -> bool:
     while i < n:
         d = _line_at(clone(data), i)
         if len(d) > 0:
-            p = str_find(clone(d), "-")
+            p = _pkg_sep(clone(d))
             if p >= 0:
                 v = str_sub(clone(d), p + 1, len(d) - p - 1)
                 hit = true
@@ -249,9 +268,13 @@ def pkg_manifest(name: str, ver: str) -> str:
 
 def pkg_entry(name: str, ver: str) -> str:
     full = pkg_dir_of(clone(name), clone(ver))
-    e1 = concat(name, ".hi")
-    p = path_join(clone(full), e1)
-    return p
+    m = manifest_of(clone(full))
+    en = ""
+    if _exists_file(clone(m)):
+        en = toml_get(clone(m), "package", "entry")
+    if len(en) == 0:
+        en = concat(name, ".hi")
+    return path_join(clone(full), en)
 
 # 复制目录 src 内容到 dst（含隐藏文件）
 def _copy_tree(src: str, dst: str) -> int:
@@ -417,6 +440,39 @@ def _lock_set(name: str, ver: str, h: str) -> int:
     write_file(clone(lp), clone(out))
     return 0
 
+# 0.1.19 BUG-013: 卸载时同步清理 hip.lock 中对应记录，避免 verify 误报 MISSING。
+# ver 为空则删除该包的全部版本记录；ver 非空只删除匹配版本。
+def _lock_remove(name: str, ver: str) -> int:
+    lp = _lock_path()
+    if _exists_file(clone(lp)) == false:
+        return 0
+    data = read_file(clone(lp))
+    n = _line_count(clone(data))
+    out = ""
+    i = 0
+    while i < n:
+        ln = _line_at(clone(data), i)
+        if len(ln) > 0:
+            p = str_find(clone(ln), " ")
+            if p > 0:
+                nm = str_sub(clone(ln), 0, p)
+                rest = str_sub(clone(ln), p + 1, len(ln) - p - 1)
+                q = str_find(clone(rest), " ")
+                lv = clone(rest)
+                if q > 0:
+                    lv = str_sub(clone(rest), 0, q)
+                drop = 0
+                if str_eq(clone(nm), clone(name)) == true:
+                    if len(ver) == 0 or str_eq(clone(lv), clone(ver)) == true:
+                        drop = 1
+                if drop == 0:
+                    a = concat(ln, "\n")
+                    out = concat(out, a)
+                    free_str(a)
+        i += 1
+    write_file(clone(lp), clone(out))
+    return 0
+
 # ---------- 依赖源解析 ----------
 
 # 在 HIP_PATH（冒号分隔）各根目录下找 <name>（版本满足 con），返回源码目录；找不到返回空串
@@ -455,11 +511,550 @@ def _find_dep_src(name: str, con: str) -> str:
             i += 1
     return res
 
+# ---------- 0.1.20 联网仓库（类 PyPI，对接官网 /api/packages） ----------
+
+# 默认软件仓库索引；优先级 --index > HIP_INDEX > config.txt index= > 默认值
+def _hip_default_index() -> str:
+    return "https://hi.hitools.org/api/packages"
+
+def _hip_index(override: str) -> str:
+    if len(override) > 0:
+        return clone(override)
+    e = env_or("HIP_INDEX", "")
+    if len(e) > 0:
+        return e
+    cfg = path_join(hip_home(), "config.txt")
+    if _exists_file(clone(cfg)):
+        old = read_file(clone(cfg))
+        n = _line_count(clone(old))
+        i = 0
+        res = ""
+        while i < n:
+            ln = _line_at(clone(old), i)
+            if len(res) == 0 and str_starts_with(clone(ln), "index="):
+                res = str_sub(clone(ln), 6, len(ln) - 6)
+            i += 1
+        free_str(old)
+        if len(res) > 0:
+            return res
+    return _hip_default_index()
+
+# 由索引 API 地址取站点根（scheme://host[:port]）
+def _url_origin(u: str) -> str:
+    p = str_index_of(clone(u), "/api/packages", 0)
+    if p > 0:
+        return str_sub(clone(u), 0, p)
+    p = str_index_of(clone(u), "://", 0)
+    if p < 0:
+        return ""
+    st = p + 3
+    q = str_index_of(clone(u), "/", st)
+    if q < 0:
+        return clone(u)
+    return str_sub(clone(u), 0, q)
+
+# 把包元数据里的相对 url 拼成绝对 URL
+def _url_resolve(origin: str, rel: str) -> str:
+    if str_starts_with(clone(rel), "http://") == true or str_starts_with(clone(rel), "https://") == true:
+        return clone(rel)
+    r = clone(rel)
+    while len(r) > 0 and byte(r, 0) == 47:
+        r = str_sub(clone(r), 1, len(r) - 1)
+    if len(origin) == 0:
+        return r
+    return concat(clone(origin), concat("/", r))
+
+def _pkg_spec_name(s: str) -> str:
+    k = str_find(clone(s), "@")
+    if k < 0:
+        return clone(s)
+    return str_sub(clone(s), 0, k)
+
+def _pkg_spec_con(s: str) -> str:
+    k = str_find(clone(s), "@")
+    if k < 0:
+        return ""
+    return str_sub(clone(s), k + 1, len(s) - k - 1)
+
+# 是否形如 <pkg> 或 <pkg>@<version-constraint>（不是路径/URL/zip）
+def _is_pkg_spec(s: str) -> bool:
+    nm = _pkg_spec_name(clone(s))
+    if len(nm) == 0:
+        free_str(nm)
+        return false
+    if str_contains(clone(nm), "/") == true or str_contains(clone(nm), "\\") == true:
+        free_str(nm)
+        return false
+    if str_ends_with(clone(nm), ".zip") == true:
+        free_str(nm)
+        return false
+    i = 0
+    while i < len(nm):
+        c = byte(nm, i)
+        if (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 45 or c == 95 or c == 46:
+            i += 1
+        else:
+            free_str(nm)
+            return false
+    free_str(nm)
+    return true
+
+# 查询仓库索引，按版本约束选出包对象的 JSON 文本；失败返回空串
+def _remote_pkg_obj(name: str, con: str, index: str) -> str:
+    url = concat(clone(index), concat("?name=", clone(name)))
+    rc = net_download(clone(url), "/tmp/.hip_index.json")
+    if rc < 200 or rc >= 300:
+        print("[hip] 仓库查询失败:", name, "HTTP", net_last_status())
+        return ""
+    resp = read_file("/tmp/.hip_index.json")
+    if len(resp) == 0 or json_valid(clone(resp)) == false:
+        print("[hip] 仓库返回无效 JSON:", url)
+        free_str(resp)
+        return ""
+    cnt = json_array_len(clone(resp), "versions")
+    vlist = ""
+    i = 0
+    while i < cnt:
+        obj = json_array_get(clone(resp), "versions", i)
+        v = json_path_str(clone(obj), "version")
+        vlist = concat(vlist, concat(v, "\n"))
+        free_str(v)
+        free_str(obj)
+        i += 1
+    want = ""
+    if len(con) == 0:
+        want = json_path_str(clone(resp), "latest.version")
+    else:
+        want = ver_select(clone(vlist), clone(con))
+        if len(want) == 0:
+            q2 = concat(clone(url), concat("&version=", clone(con)))
+            rc2 = net_download(clone(q2), "/tmp/.hip_index2.json")
+            if rc2 >= 200 and rc2 < 300:
+                r2 = read_file("/tmp/.hip_index2.json")
+                if json_valid(clone(r2)) == true:
+                    w2 = json_path_str(clone(r2), "latest.version")
+                    want = clone(w2)
+                    free_str(w2)
+                free_str(r2)
+    free_str(vlist)
+    free_str(resp)
+    if len(want) == 0:
+        print("[hip] 仓库中无满足约束的版本:", name, con)
+        return ""
+    resp = read_file("/tmp/.hip_index.json")
+    cnt = json_array_len(clone(resp), "versions")
+    found = ""
+    i = 0
+    while i < cnt and len(found) == 0:
+        obj = json_array_get(clone(resp), "versions", i)
+        v = json_path_str(clone(obj), "version")
+        if str_eq(clone(v), clone(want)) == true:
+            found = clone(obj)
+        free_str(v)
+        if len(found) == 0:
+            free_str(obj)
+        i += 1
+    free_str(resp)
+    free_str(want)
+    return found
+
+# ---------- ◆ 2.4.1 两类站点包形态（本站有源码 / 本站仅有记录） ----------
+
+# 归一化源码链接：去 git+ 前缀、去结尾 .git
+def _src_clean(u: str) -> str:
+    r = clone(u)
+    if str_starts_with(clone(r), "git+") == true:
+        r = str_sub(clone(r), 4, len(r) - 4)
+    if str_ends_with(clone(r), ".git") == true:
+        r = str_strip_suffix(clone(r), ".git")
+    return r
+
+# 归档链接（zip / tar.gz / tgz / GitHub codeload / archive）
+def _is_archive_url(u: str) -> bool:
+    if str_ends_with(clone(u), ".zip") == true:
+        return true
+    if str_ends_with(clone(u), ".tar.gz") == true or str_ends_with(clone(u), ".tgz") == true:
+        return true
+    if str_contains(clone(u), "/archive/") == true or str_contains(clone(u), "codeload.") == true:
+        return true
+    return false
+
+def _archive_is_zip(u: str) -> bool:
+    if str_ends_with(clone(u), ".zip") == true:
+        return true
+    if str_contains(clone(u), "/zip/") == true or str_contains(clone(u), "codeload.") == true:
+        return true
+    return false
+
+# 代码托管仓库链接（git clone 或其 codeload zip 回退）
+def _is_git_repo_url(u: str) -> bool:
+    if str_starts_with(clone(u), "git@") == true or str_starts_with(clone(u), "file://") == true:
+        return true
+    if str_contains(clone(u), "github.com/") == true or str_contains(clone(u), "gitlab.") == true:
+        return true
+    if str_contains(clone(u), "gitee.com/") == true:
+        return true
+    return false
+
+def _sha_check(fpath: str, exp: str, label: str) -> bool:
+    if len(exp) == 0:
+        return true
+    got = hip_shim_sha256_file(clone(fpath))
+    e = str_lower(clone(exp))
+    g = str_lower(clone(got))
+    if str_eq(clone(e), clone(g)) == false:
+        print("[hip] SHA-256 校验失败:", label)
+        print("  期望 =", exp)
+        print("  实际 =", got)
+        return false
+    print("[hip] SHA-256 校验通过:", got)
+    return true
+
+# GitHub 仓库页 -> codeload zip（无 git 时的回退）
+def _github_codeload(u: str, ver: str) -> str:
+    p = str_index_of(clone(u), "github.com/", 0)
+    if p < 0:
+        return ""
+    rest = str_sub(clone(u), p + 11, len(u) - p - 11)
+    rest = str_trim_char(clone(rest), 47)
+    if str_split_count(clone(rest), 47) < 2:
+        return ""
+    owner = _split_nth(clone(rest), 47, 0)
+    repo = _split_nth(clone(rest), 47, 1)
+    base = concat("https://codeload.github.com/", concat(clone(owner), concat("/", clone(repo))))
+    if len(ver) > 0:
+        return concat(base, concat("/zip/refs/tags/v", clone(ver)))
+    return concat(base, "/zip/refs/heads/main")
+
+def _unpack_archive(apath: str, url: str, td: str) -> str:
+    if _archive_is_zip(clone(url)) == true:
+        tmp = _unzip_to_tmp(clone(apath))
+        if len(tmp) == 0:
+            return ""
+        return _locate_root(clone(tmp))
+    cmd = concat("tar -xzf ", concat(clone(apath), concat(" -C ", clone(td))))
+    hip_shim_exec_out(clone(cmd))
+    return _locate_root(clone(td))
+
+# 单文件 Hi 源码 -> 生成临时 hip.toml 包装成标准 hip 包目录
+def _wrap_single_hi(code: str, name: str, ver: str, td: str) -> str:
+    d = path_join(clone(td), "src")
+    if _exists_dir(clone(d)) == false:
+        dir_make(clone(d))
+    entry = concat(clone(name), ".hi")
+    write_file(path_join(clone(d), clone(entry)), clone(code))
+    body = concat("[package]\nname = \"", clone(name))
+    a = concat(body, concat("\"\nversion = \"", clone(ver)))
+    b = concat(a, concat("\"\nhi = \">=0.1.6\"\nentry = \"", clone(entry)))
+    c = concat(b, "\"\n\n[dependencies]\n")
+    write_file(path_join(clone(d), "hip.toml"), clone(c))
+    return clone(d)
+
+# 通过源码链接取完整代码，返回含 hip.toml 的包根目录（失败返回空串）
+def _src_is_direct(u: str) -> bool:
+    if str_starts_with(clone(u), "file://") == true or str_starts_with(clone(u), "git@") == true:
+        return true
+    if len(u) > 0 and byte(u, 0) == 47:
+        return true
+    return false
+
+def _remote_fetch_source(src_raw: str, name: str, ver: str, exp: str, origin: str) -> str:
+    src = _src_clean(clone(src_raw))
+    if _src_is_direct(clone(src)) == false:
+        src = _url_resolve(clone(origin), clone(src))
+    if len(src) == 0:
+        return ""
+    td = hip_shim_temp_dir("hip_src")
+    if len(td) == 0:
+        print("[hip] 无法创建临时目录")
+        return ""
+    if _is_archive_url(clone(src)) == true:
+        apath = ""
+        if _archive_is_zip(clone(src)) == true:
+            apath = path_join(clone(td), "src.zip")
+        else:
+            apath = path_join(clone(td), "src.tar.gz")
+        print("[hip] 从源码链接下载归档:", name, ver, "<-", src)
+        rc = net_download(clone(src), clone(apath))
+        if rc < 200 or rc >= 300:
+            print("[hip] 源码归档下载失败:", src, "HTTP", net_last_status())
+            hip_shim_remove_all(clone(td))
+            return ""
+        if _sha_check(clone(apath), clone(exp), name) == false:
+            hip_shim_remove_all(clone(td))
+            return ""
+        root = _unpack_archive(clone(apath), clone(src), clone(td))
+        if len(root) == 0:
+            print("[hip] 源码归档里找不到 hip.toml:", src)
+            hip_shim_remove_all(clone(td))
+            return ""
+        print("[hip] 已通过源码链接获取完整代码:", name, ver)
+        return root
+    if _is_git_repo_url(clone(src)) == true:
+        dst = path_join(clone(td), "repo")
+        cmd = concat("git clone --quiet --depth 1 ", concat(clone(src), concat(" ", clone(dst))))
+        hip_shim_exec_out(clone(cmd))
+        if _exists_dir(clone(dst)) == false:
+            cl = _github_codeload(clone(src), clone(ver))
+            if len(cl) > 0:
+                hip_shim_remove_all(clone(td))
+                return _remote_fetch_source(clone(cl), clone(name), clone(ver), "", clone(origin))
+            print("[hip] 源码仓库克隆失败:", src)
+            hip_shim_remove_all(clone(td))
+            return ""
+        if len(ver) > 0:
+            c1 = concat("git -C ", concat(clone(dst), concat(" checkout --quiet ", clone(ver))))
+            hip_shim_exec_out(clone(c1))
+            c2 = concat("git -C ", concat(clone(dst), concat(" checkout --quiet v", clone(ver))))
+            hip_shim_exec_out(clone(c2))
+        root = _locate_root(clone(dst))
+        if len(root) > 0:
+            print("[hip] 已通过源码链接获取完整代码:", name, ver, "<-", src)
+            return root
+        print("[hip] 源码仓库里找不到 hip.toml:", src)
+        hip_shim_remove_all(clone(td))
+        return ""
+    # 其它链接：按 Hi 源码单文件处理
+    spath = path_join(clone(td), "module.hi")
+    print("[hip] 从源码链接下载源码:", name, ver, "<-", src)
+    rc = net_download(clone(src), clone(spath))
+    if rc < 200 or rc >= 300:
+        print("[hip] 源码下载失败:", src, "HTTP", net_last_status())
+        hip_shim_remove_all(clone(td))
+        return ""
+    if _sha_check(clone(spath), clone(exp), name) == false:
+        hip_shim_remove_all(clone(td))
+        return ""
+    code = read_file(clone(spath))
+    if len(code) == 0 or (str_contains(clone(code), "def ") == false and str_contains(clone(code), "use ") == false):
+        print("[hip] 源码链接内容不是有效 Hi 源码:", src)
+        hip_shim_remove_all(clone(td))
+        return ""
+    root = _wrap_single_hi(clone(code), clone(name), clone(ver), clone(td))
+    print("[hip] 已通过源码链接获取完整代码:", name, ver)
+    return root
+
+# 取路径最后一段
+def _last_seg(s: str) -> str:
+    p = -1
+    i = 0
+    while i < len(s):
+        if byte(s, i) == 47:
+            p = i
+        i += 1
+    if p < 0:
+        return clone(s)
+    return str_sub(clone(s), p + 1, len(s) - p - 1)
+
+# 站点有源码：按站内多文件清单 siteFiles 经 /api/file?path= 逐个取回，组装标准包目录
+def _remote_fetch_site_files(name: str, ver: str, idx: str, obj: str) -> str:
+    cnt = json_array_len(clone(obj), "siteFiles")
+    if cnt == 0:
+        return ""
+    td = hip_shim_temp_dir("hip_sitecode")
+    if len(td) == 0:
+        print("[hip] 无法创建临时目录")
+        return ""
+    d = path_join(clone(td), "src")
+    if _exists_dir(clone(d)) == false:
+        dir_make(clone(d))
+    origin = _url_origin(clone(idx))
+    i = 0
+    ok = true
+    first_hi = ""
+    while i < cnt and ok == true:
+        rel = json_array_get(clone(obj), "siteFiles", i)
+        seg = _last_seg(clone(rel))
+        if len(seg) > 0:
+            u = concat(clone(origin), concat("/api/file?path=", clone(rel)))
+            fp = path_join(clone(d), clone(seg))
+            rc = net_download(clone(u), clone(fp))
+            if rc < 200 or rc >= 300:
+                print("[hip] 站内源码下载失败:", rel, "HTTP", net_last_status())
+                ok = false
+            elif str_ends_with(clone(seg), ".hi") == true and len(first_hi) == 0:
+                first_hi = clone(seg)
+        free_str(seg)
+        free_str(rel)
+        i += 1
+    if ok == false:
+        hip_shim_remove_all(clone(td))
+        free_str(origin)
+        free_str(first_hi)
+        return ""
+    mf = path_join(clone(d), "hip.toml")
+    if _exists_file(clone(mf)) == false:
+        entry = json_path_str(clone(obj), "entry")
+        if len(entry) == 0:
+            entry = clone(first_hi)
+        else:
+            e2 = _last_seg(clone(entry))
+            free_str(entry)
+            entry = clone(e2)
+            free_str(e2)
+        body = concat("[package]\nname = \"", clone(name))
+        a = concat(body, concat("\"\nversion = \"", clone(ver)))
+        b = concat(a, concat("\"\nhi = \">=0.1.6\"\nentry = \"", clone(entry)))
+        c = concat(b, "\"\n\n[dependencies]\n")
+        write_file(clone(mf), clone(c))
+        free_str(entry)
+    free_str(origin)
+    free_str(first_hi)
+    print("[hip] 已获取站点源码:", name, ver, "（", cnt, "个文件）")
+    return clone(d)
+
+# 站点有源码：从站内 url 取归档或单文件 .hi（SHA-256 校验后定位包根）
+def _remote_fetch_site_code(name: str, ver: str, rel: str, exp: str, origin: str) -> str:
+    full = _url_resolve(clone(origin), clone(rel))
+    td = hip_shim_temp_dir("hip_repo")
+    if len(td) == 0:
+        print("[hip] 无法创建临时目录")
+        free_str(full)
+        return ""
+    apath = path_join(clone(td), "pkg.zip")
+    if _is_archive_url(clone(full)) == true and _archive_is_zip(clone(full)) == false:
+        free_str(apath)
+        apath = path_join(clone(td), "pkg.tar.gz")
+    print("[hip] 站点有源码，下载完整代码:", name, ver, "<-", full)
+    rc = net_download(clone(full), clone(apath))
+    if rc < 200 or rc >= 300:
+        print("[hip] 站点源码下载失败:", full, "HTTP", net_last_status())
+        hip_shim_remove_all(clone(td))
+        free_str(full)
+        free_str(apath)
+        return ""
+    if _sha_check(clone(apath), clone(exp), name) == false:
+        hip_shim_remove_all(clone(td))
+        free_str(full)
+        free_str(apath)
+        return ""
+    tmp = ""
+    if _is_archive_url(clone(full)) == true:
+        tmp = _unpack_archive(clone(apath), clone(full), clone(td))
+    else:
+        code = read_file(clone(apath))
+        if len(code) == 0 or (str_contains(clone(code), "def ") == false and str_contains(clone(code), "use ") == false):
+            print("[hip] 站点源码不是有效 Hi 源码:", full)
+            hip_shim_remove_all(clone(td))
+            free_str(full)
+            free_str(apath)
+            free_str(code)
+            return ""
+        tmp = _wrap_single_hi(clone(code), clone(name), clone(ver), clone(td))
+        free_str(code)
+    root = ""
+    if len(tmp) > 0:
+        root = _locate_root(clone(tmp))
+    if len(root) == 0:
+        print("[hip] 站点源码中找不到 hip.toml:", full)
+        hip_shim_remove_all(clone(td))
+        free_str(full)
+        free_str(apath)
+        return ""
+    free_str(full)
+    free_str(apath)
+    return root
+
+# 从仓库取包：按索引 installMode 分流「站点有源码 site-code」与「站点仅有记录 source-link」
+def _remote_fetch(name: str, con: str, index: str) -> str:
+    idx = _hip_index(clone(index))
+    obj = _remote_pkg_obj(clone(name), clone(con), clone(idx))
+    if len(obj) == 0:
+        free_str(idx)
+        return ""
+    ver = json_path_str(clone(obj), "version")
+    mode = json_path_str(clone(obj), "installMode")
+    onsite = json_get_bool(clone(obj), "hasCodeOnSite")
+    rel = json_path_str(clone(obj), "url")
+    exp = json_path_str(clone(obj), "sha256")
+    src = json_path_str(clone(obj), "source")
+    if len(src) == 0:
+        src = json_path_str(clone(obj), "source_url")
+    sfcnt = json_array_len(clone(obj), "siteFiles")
+    origin = _url_origin(clone(idx))
+    # 兼容未提供 installMode 的旧索引
+    is_site = false
+    if str_eq(clone(mode), "site-code") == true:
+        is_site = true
+    elif str_eq(clone(mode), "source-link") == true:
+        is_site = false
+    else:
+        is_site = onsite == true or len(rel) > 0 or sfcnt > 0
+    free_str(mode)
+    root = ""
+    if is_site == true:
+        if len(rel) > 0:
+            root = _remote_fetch_site_code(clone(name), clone(ver), clone(rel), clone(exp), clone(origin))
+        elif sfcnt > 0:
+            print("[hip] 站点有源码，按站内清单获取:", name, ver)
+            root = _remote_fetch_site_files(clone(name), clone(ver), clone(idx), clone(obj))
+        else:
+            print("[hip] 索引标记为站点有源码，但缺少 url / siteFiles:", name, ver)
+    else:
+        if len(src) == 0:
+            src = json_path_str(clone(obj), "repo")
+            if len(src) == 0:
+                src = json_path_str(clone(obj), "homepage")
+        if len(src) == 0:
+            print("[hip] 站点仅有记录，但缺少源码链接 source:", name, ver)
+        else:
+            print("[hip] 站点仅有记录，按源码链接获取完整代码:", name, ver, "<-", src)
+            root = _remote_fetch_source(clone(src), clone(name), clone(ver), clone(exp), clone(origin))
+    free_str(obj)
+    free_str(ver)
+    free_str(rel)
+    free_str(exp)
+    free_str(src)
+    free_str(origin)
+    free_str(idx)
+    return root
+
+# 联网搜索仓库包并打印结果
+def _remote_search(kw: str, index: str) -> int:
+    idx = _hip_index(clone(index))
+    url = concat(clone(idx), concat("?q=", clone(kw)))
+    rc = net_download(clone(url), "/tmp/.hip_search.json")
+    if rc < 200 or rc >= 300:
+        print("[hip] 仓库搜索失败: HTTP", net_last_status())
+        return 1
+    resp = read_file("/tmp/.hip_search.json")
+    if json_valid(clone(resp)) == false:
+        print("[hip] 仓库返回无效 JSON:", url)
+        free_str(resp)
+        return 1
+    cnt = json_array_len(clone(resp), "packages")
+    if cnt == 0:
+        cnt = json_array_len(clone(resp), "all")
+    print("[hip] 仓库搜索:", kw, "（", cnt, " 个包）")
+    i = 0
+    while i < cnt:
+        obj = json_array_get(clone(resp), "packages", i)
+        if len(obj) == 0:
+            obj = json_array_get(clone(resp), "all", i)
+        nm = json_path_str(clone(obj), "name")
+        v = json_path_str(clone(obj), "version")
+        sm = json_path_str(clone(obj), "summary")
+        rl = json_path_str(clone(obj), "url")
+        so = json_path_str(clone(obj), "source")
+        md = json_path_str(clone(obj), "installMode")
+        if str_eq(clone(md), "source-link") == true:
+            print(" ", nm, v, "|", sm, "| 站点仅有记录·源码链接 | hip install", nm)
+        elif str_eq(clone(md), "site-code") == true:
+            print(" ", nm, v, "|", sm, "| 站点有源码 | hip install", nm)
+        elif len(rl) == 0 and len(so) > 0:
+            print(" ", nm, v, "|", sm, "| 源码链接 | hip install", nm)
+        else:
+            print(" ", nm, v, "|", sm, "| hip install", nm)
+        free_str(md)
+        i += 1
+    free_str(resp)
+    return 0
+
 # ---------- 递归安装 ----------
 
 # 返回 0 成功，1 失败。
 # frozen=1 时按 hip.lock 校验，不写锁。
-def _install_src(src: str, frozen: int, depth: int) -> int:
+def _install_src(src: str, frozen: int, depth: int, offline: int, index: str) -> int:
     if depth > 16:
         print("[hip] 依赖层级过深（可能存在循环依赖）")
         return 1
@@ -499,11 +1094,19 @@ def _install_src(src: str, frozen: int, depth: int) -> int:
             con = toml_get(clone(m), "dependencies", clone(k))
             if _installed_ok(clone(k), clone(con)) == false:
                 ds = _find_dep_src(clone(k), clone(con))
+                if len(ds) == 0 and offline == 0:
+                    # 0.1.20: 本机找不到时，自动从联网仓库按包名与约束拉取
+                    dcon = clone(con)
+                    if frozen == 1:
+                        lk = lock_ver(clone(k))
+                        if len(lk) > 0:
+                            dcon = clone(lk)
+                    ds = _remote_fetch(clone(k), clone(dcon), clone(index))
                 if len(ds) == 0:
                     print("[hip] 依赖未安装:", k, con)
-                    print("      未在 HIP_PATH 找到源码；请用 --path <dir> 或先 hip install 该依赖")
+                    print("      未在 HIP_PATH 或联网仓库中找到源码；可用 --path <dir> 或 --index <url>")
                     return 1
-                r = _install_src(clone(ds), frozen, depth + 1)
+                r = _install_src(clone(ds), frozen, depth + 1, offline, clone(index))
                 if r != 0:
                     return r
         i += 1
@@ -523,23 +1126,24 @@ def _install_src(src: str, frozen: int, depth: int) -> int:
 # ---------- 命令 ----------
 
 def cmd_version() -> int:
-    print("hip 2.2.0 (Hi 0.1.18 · 本地包管理 + 依赖锁 + 打包)")
+    print("hip 2.4.1 (Hi 0.1.19 · 本地包管理 + 依赖锁 + 打包 + 联网仓库与两类站点包安装)")
     return 0
 
 def cmd_help() -> int:
-    print("hip 2.2.0 —— Hi 语言包管理器")
+    print("hip 2.4.1 —— Hi 语言包管理器")
     print("用法:")
     print("  hip new <name> [dir]             新建包（清单 + 入口）")
     print("  hip init [name] [dir]           只生成 hip.toml")
-    print("  hip install <dir|zip> [--frozen] [--path <dir>]  安装（递归装依赖，写 hip.lock）")
+    print("  hip install <dir|zip|URL|name[@ver]> [--frozen] [--path <dir>] [--index <url>] [--offline]")
+    print("                                   安装（递归装依赖、写 hip.lock；按包名时从联网仓库下载，无托管 zip 则按源码链接获取代码）")
     print("  hip remove <name> [version]     卸载")
     print("  hip list [--all]                列出已安装包（--all 显示全部版本）")
     print("  hip info <name>                 包信息")
-    print("  hip search <keyword>            搜索已安装包")
+    print("  hip search <keyword> [--remote] 搜索已安装包（--remote 搜索联网仓库）")
     print("  hip check [manifest]            校验清单")
     print("  hip paths                       输出包路径（每个包取激活版本）")
     print("  hip resolve <name> [constraint] 解析入口 .hi")
-    print("  hip config [key] [value]        查看/设置配置")
+    print("  hip config [key] [value]        查看/设置配置（index=<url> 设置默认仓库）")
     print("  hip doctor                      环境自检")
     print("  hip pack <dir> [-o out.zip]     打包为 zip 并打印 sha256")
     print("  hip verify                      按 hip.lock 校验内容哈希")
@@ -548,6 +1152,8 @@ def cmd_help() -> int:
     print("  hip active <name>               显示激活版本")
     print("  hip outdated                    对比 hip.lock 与激活版本")
     print("  hip --version                   版本")
+    print("仓库地址: --index <url> > HIP_INDEX > hip config index <url> > 默认 https://hi.hitools.org/api/packages")
+    print("源码链接: 站点仅记录第三方库元数据时，从索引取 source 并通过源码归档 / git 仓库 / .hi 源码获取完整代码")
     return 0
 
 def cmd_init(name: str, dpath: str) -> int:
@@ -693,7 +1299,9 @@ def cmd_info(name: str) -> int:
             i += 1
     return 0
 
-def cmd_search(kw: str) -> int:
+def cmd_search(kw: str, remote: int, index: str) -> int:
+    if remote == 1:
+        return _remote_search(clone(kw), clone(index))
     pd = pkg_dir()
     if _exists_dir(clone(pd)) == false:
         print("[hip] 无已安装包")
@@ -752,9 +1360,43 @@ def _locate_root(tdir: str) -> str:
         i += 1
     return res
 
-def cmd_install(path: str, frozen: int) -> int:
+# 0.1.19 BUG-009: 支持 hip install <URL>（http/https zip 包）
+def _hip_is_url(s: str) -> bool:
+    if str_starts_with(clone(s), "http://") == true:
+        return true
+    if str_starts_with(clone(s), "https://") == true:
+        return true
+    return false
+
+def cmd_install(path: str, frozen: int, offline: int, index: str) -> int:
     src = clone(path)
     tmp = ""
+    if _hip_is_url(clone(src)) == true:
+        td = hip_shim_temp_dir("hip_url")
+        if len(td) == 0:
+            print("[hip] 无法创建临时目录")
+            return 1
+        zpath = path_join(clone(td), "pkg.zip")
+        rc = net_download(clone(src), clone(zpath))
+        if rc < 200 or rc >= 300:
+            print("[hip] 下载失败:", src, "HTTP", rc)
+            return 1
+        src = clone(zpath)
+    else:
+        if _exists_dir(clone(src)) == false and _exists_file(clone(src)) == false and _is_pkg_spec(clone(src)) == true:
+            # 0.1.20: <name> 或 <name>@<constraint> 走联网仓库
+            if offline == 1:
+                print("[hip] --offline 已禁止联网安装:", src)
+                return 1
+            nm = _pkg_spec_name(clone(src))
+            con = _pkg_spec_con(clone(src))
+            if frozen == 1 and len(con) == 0:
+                lk = lock_ver(clone(nm))
+                if len(lk) > 0:
+                    con = clone(lk)
+            src = _remote_fetch(clone(nm), clone(con), clone(index))
+            if len(src) == 0:
+                return 1
     n = len(src)
     iszip = false
     if n > 4:
@@ -774,7 +1416,7 @@ def cmd_install(path: str, frozen: int) -> int:
             print("[hip] 压缩包里找不到 hip.toml:", src)
             return 1
         src = clone(root)
-    r = _install_src(clone(src), frozen, 0)
+    r = _install_src(clone(src), frozen, 0, offline, clone(index))
     return r
 
 def cmd_remove(name: str, ver: str) -> int:
@@ -785,6 +1427,7 @@ def cmd_remove(name: str, ver: str) -> int:
             print("[hip] 未安装:", dest)
         else:
             r = hip_shim_remove_all(clone(dest))
+            _lock_remove(clone(name), clone(ver))
             print("[hip] 已卸载:", dest)
     else:
         data = dir_list(clone(pd))
@@ -802,6 +1445,7 @@ def cmd_remove(name: str, ver: str) -> int:
             i += 1
         free_str(pre)
         free_str(data)
+        _lock_remove(clone(name), "")
         print("[hip] 已卸载全部版本:", name)
     return 0
 
@@ -822,15 +1466,16 @@ def cmd_check(manifest: str) -> int:
     if len(ver) == 0:
         print("  [x] 缺少 [package] version")
         bad += 1
+    # 0.1.19 BUG-014: entry 改为可选项，缺省按 <name>.hi 推断；
+    # 入口文件缺失仅提示警告，不再阻断清单校验（打包/安装由 pack/install 自行校验）。
     if len(en) == 0:
-        print("  [x] 缺少 [package] entry")
-        bad += 1
+        en = concat(clone(nm), ".hi")
+        print("  [!] 未指定 [package] entry，默认使用:", en)
     else:
         d = path_dirname(clone(mf))
         ep = path_join(clone(d), clone(en))
         if _exists_file(clone(ep)) == false:
-            print("  [x] 入口文件不存在:", ep)
-            bad += 1
+            print("  [!] 入口文件不存在（警告）:", ep)
     ks = toml_keys(clone(mf), "dependencies")
     kn = _line_count(clone(ks))
     i = 0
@@ -971,7 +1616,7 @@ def cmd_config(key: str, val: str) -> int:
         print(key, "=", got)
     return 0
 
-def cmd_doctor() -> int:
+def cmd_doctor(index: str) -> int:
     h = hip_home()
     pd = pkg_dir()
     print("[hip] doctor")
@@ -996,6 +1641,7 @@ def cmd_doctor() -> int:
     else:
         print("  stdlib     = 当前目录无 stdlib/（编译时请设置 HI_STDLIB）")
     print("  HIP_PATH   =", env_or("HIP_PATH", "（未设置）"))
+    print("  index      =", _hip_index(clone(index)))
     if _exists_file("hip.lock"):
         print("  hip.lock   = 当前目录存在")
     else:
@@ -1163,6 +1809,19 @@ def main() -> int:
         cmd_help()
         return 0
     cmd = argv(1)
+    # 0.1.20: 全局选项 --index / --offline（可在子命令后任意位置出现）
+    gindex = ""
+    goffline = 0
+    gi = 1
+    while gi < n:
+        ga = argv(gi)
+        if str_eq(clone(ga), "--index") and gi + 1 < n:
+            gi += 1
+            gindex = argv(gi)
+        else:
+            if str_eq(clone(ga), "--offline") == true:
+                goffline = 1
+        gi += 1
     if str_eq(clone(cmd), "--version"):
         return cmd_version()
     if str_eq(clone(cmd), "-V"):
@@ -1191,33 +1850,36 @@ def main() -> int:
         return cmd_init(nm, d)
     if str_eq(clone(cmd), "install"):
         if n < 3:
-            print("[hip] 用法: hip install <dir|zip> [--frozen] [--path <dir>]")
+            print("[hip] 用法: hip install <dir|zip|URL|name[@ver]> [--frozen] [--path <dir>] [--index <url>] [--offline]")
             return 0
         target = ""
         frozen = 0
         i = 2
         while i < n:
             a = argv(i)
-            if str_eq(clone(a), "--frozen"):
-                frozen = 1
+            if str_eq(clone(a), "--index") and i + 1 < n:
+                i += 1
             else:
-                if str_eq(clone(a), "--path") and i + 1 < n:
-                    i += 1
-                    pv = argv(i)
-                    # Hi 没有 setenv：把查找根写入 $HIP_HOME/.last_path，
-                    # _find_dep_src 在 HIP_PATH 为空时回退读它。
-                    pfile = concat(hip_home(), "/.last_path")
-                    if _exists_dir(clone(hip_home())) == false:
-                        _ensure_home()
-                    write_file(clone(pfile), clone(pv))
+                if str_eq(clone(a), "--frozen"):
+                    frozen = 1
                 else:
-                    if len(target) == 0:
-                        target = clone(a)
+                    if str_eq(clone(a), "--path") and i + 1 < n:
+                        i += 1
+                        pv = argv(i)
+                        # Hi 没有 setenv：把查找根写入 $HIP_HOME/.last_path，
+                        # _find_dep_src 在 HIP_PATH 为空时回退读它。
+                        pfile = concat(hip_home(), "/.last_path")
+                        if _exists_dir(clone(hip_home())) == false:
+                            _ensure_home()
+                        write_file(clone(pfile), clone(pv))
+                    else:
+                        if str_eq(clone(a), "--offline") == false and len(target) == 0:
+                            target = clone(a)
             i += 1
         if len(target) == 0:
-            print("[hip] 用法: hip install <dir|zip> [--frozen] [--path <dir>]")
+            print("[hip] 用法: hip install <dir|zip|URL|name[@ver]> [--frozen] [--path <dir>] [--index <url>] [--offline]")
             return 0
-        return cmd_install(clone(target), frozen)
+        return cmd_install(clone(target), frozen, goffline, clone(gindex))
     if str_eq(clone(cmd), "remove"):
         if n < 3:
             print("[hip] 用法: hip remove <name> [version]")
@@ -1241,9 +1903,25 @@ def main() -> int:
         return cmd_info(argv(2))
     if str_eq(clone(cmd), "search"):
         if n < 3:
-            print("[hip] 用法: hip search <keyword>")
+            print("[hip] 用法: hip search <keyword> [--remote] [--index <url>]")
             return 0
-        return cmd_search(argv(2))
+        kw = ""
+        remote = 0
+        si = 2
+        while si < n:
+            sa = argv(si)
+            if str_eq(clone(sa), "--remote"):
+                remote = 1
+            else:
+                if str_eq(clone(sa), "--index") and si + 1 < n:
+                    si += 1
+                else:
+                    if len(kw) == 0:
+                        kw = clone(sa)
+            si += 1
+        if len(kw) == 0:
+            kw = ""
+        return cmd_search(kw, remote, clone(gindex))
     if str_eq(clone(cmd), "check"):
         mf = ""
         if n >= 3:
@@ -1268,7 +1946,7 @@ def main() -> int:
             v = argv(3)
         return cmd_config(k, v)
     if str_eq(clone(cmd), "doctor"):
-        return cmd_doctor()
+        return cmd_doctor(clone(gindex))
     if str_eq(clone(cmd), "pack"):
         if n < 3:
             print("[hip] 用法: hip pack <dir> [-o out.zip]")

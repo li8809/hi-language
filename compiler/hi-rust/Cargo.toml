@@ -1,0 +1,10 @@
+[package]
+name = "hi"
+version = "0.1.18"
+edition = "2021"
+authors = ["Hi Language Team"]
+description = "The Hi programming language compiler - Python-like syntax, C-like speed, simplified ownership"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+inkwell = { version = "0.5.0", features = ["llvm18-0"] }

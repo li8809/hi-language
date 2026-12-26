@@ -1,0 +1,23 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Hi Studio",
+  "version": "0.1.6",
+  "identifier": "org.hilang.studio",
+  "build": {
+    "frontendDist": "../src"
+  },
+  "app": {
+    "windows": [
+      { "title": "Hi Studio", "width": 1100, "height": 760 }
+    ],
+    "security": { "csp": null }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["msi", "dmg", "deb", "appimage"],
+    "externalBin": ["binaries/hi", "binaries/hic"],
+    "resources": {
+      "../../../stdlib": "stdlib"
+    }
+  }
+}

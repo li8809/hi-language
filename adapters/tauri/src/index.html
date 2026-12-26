@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Hi Studio</title>
+<style>
+  :root { --fg:#1f2328; --muted:#656d76; --line:#d8dee4; --accent:#0b6bcb; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.6 "Microsoft YaHei",-apple-system,Segoe UI,sans-serif; color:var(--fg); background:#fff; }
+  header { display:flex; align-items:center; gap:12px; padding:10px 16px; border-bottom:1px solid var(--line); }
+  h1 { font-size:15px; margin:0; }
+  .ver { margin-left:auto; color:var(--muted); font-size:12px; }
+  main { display:grid; grid-template-columns:1fr 1fr; height:calc(100vh - 49px); }
+  .pane { display:flex; flex-direction:column; min-width:0; }
+  .pane + .pane { border-left:1px solid var(--line); }
+  .bar { display:flex; gap:8px; padding:8px 12px; border-bottom:1px solid var(--line); }
+  button { font:inherit; padding:4px 14px; border:1px solid var(--line); background:#f6f8fa; border-radius:6px; cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  textarea, pre { flex:1; margin:0; padding:12px; border:0; outline:none; font:13px/1.65 Consolas,Menlo,monospace; }
+  pre { background:#f6f8fa; white-space:pre-wrap; }
+  .err { color:#b3261e; }
+</style>
+</head>
+<body>
+<header><h1>Hi Studio</h1><span class="ver" id="ver">检测中…</span></header>
+<main>
+  <div class="pane">
+    <div class="bar"><button class="primary" id="run">运行</button><button id="check">检查</button></div>
+    <textarea id="src" spellcheck="false">def main():
+    print("hello from tauri sidecar")
+</textarea>
+  </div>
+  <div class="pane">
+    <div class="bar"><button id="clear">清空</button></div>
+    <pre id="out">就绪。</pre>
+  </div>
+</main>
+<script>
+// 不依赖 @tauri-apps/api：直接走 Tauri 2 的内部 IPC 通道
+const invoke = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args);
+const out = document.getElementById('out');
+const show = (t, err) => { out.textContent = t; out.className = err ? 'err' : ''; };
+
+document.getElementById('run').onclick = async () => {
+  show('运行中…');
+  try {
+    const r = await invoke('hi_run', { code: document.getElementById('src').value });
+    show((r.stdout + r.stderr || '(无输出)') + (r.exitCode ? '\n[退出码 ' + r.exitCode + ']' : ''), r.exitCode !== 0);
+  } catch (e) { show('调用失败: ' + e, true); }
+};
+
+document.getElementById('check').onclick = async () => {
+  show('检查中…');
+  const r = await invoke('hi_compile', { code: document.getElementById('src').value });
+  show(r.ok ? '检查通过。' : r.diagnostics, !r.ok);
+};
+
+document.getElementById('clear').onclick = () => show('');
+
+invoke('hi_version').then(v => {
+  document.getElementById('ver').textContent = v.hi + ' · ' + v.hic;
+}).catch(() => { document.getElementById('ver').textContent = '版本读取失败'; });
+</script>
+</body>
+</html>

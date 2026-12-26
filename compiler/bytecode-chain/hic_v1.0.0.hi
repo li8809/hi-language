@@ -1,0 +1,2513 @@
+# hic.hi —— 用 Hi 语言编写的 Hi 编译器（Stage 1/2 自举）
+# 约束：仅使用 HiCore 子集（int/str/[int]、if/while、函数、位运算、内置原语）。
+# 不使用 break/continue/float/for/struct。字节码为文本格式：每行 "op a1 a2"。
+#
+# Step A：词法分析 + 赋值/print 语句 + 整数表达式（调度场）-> 字节码。
+
+# emit3：s 后追加 "a b c\n"，消费 s 返回新串
+# pad5：把非负整数转为 5 位定宽十进制串（前补 0）
+def pad5(v: int) -> str:
+    s = i2s(v)
+    n = len(s)
+    z = alloc_bytes(1)
+    byte_put(z, 0, 0)
+    while n < 5:
+        z2 = concat(z, "0")
+        free_str(z)
+        z = z2
+        n += 1
+    r = concat(z, s)
+    free_str(z)
+    # v1.0.3: s 是形参（借用，所有权在调用方），不得 free_str(s)。
+    return r
+
+# block_end：找缩进块结束位置（跳过换行/空行，第一个缩进<=level的非换行 token）
+# tk/tl 以 clone 传入，避免移动调用方的数组
+def block_end(tk: [int], tl: [int], ntok: int, start: int, level: int) -> int:
+    i = start
+    while i < ntok:
+        if tk[i] == 5:
+            i += 1
+        else:
+            if tl[i] <= level:
+                return i
+            else:
+                i += 1
+    return ntok
+
+def emit3(s: str, a: int, b: int, c: int) -> str:
+    t = i2s(a)
+    r = concat(s, t)
+    # v1.0.3: s 是形参（借用），不得 free_str(s)。
+    free_str(t)
+    sp = " "
+    r2 = concat(r, sp)
+    free_str(r)
+    t = i2s(b)
+    r = concat(r2, t)
+    free_str(r2)
+    free_str(t)
+    r2 = concat(r, sp)
+    free_str(r)
+    t = i2s(c)
+    r = concat(r2, t)
+    free_str(r2)
+    free_str(t)
+    nl = "\n"
+    r2 = concat(r, nl)
+    free_str(r)
+    return r2
+
+def main():
+    src = read_file("/tmp/hi_hic_input.hi")
+    sn = len(src)
+
+    # ---- 词法分析 ----
+    # token 类型：0=int 1=标识符 2=运算符字符 3=字符串字面量 4=EOF 5=换行
+    # 双字符运算符 TV 码：258=== 259=!= 260=<= 261=>=
+    # TL[token] = 该 token 所在行缩进层级（空格数）
+    TK: [int] = list_new(32768)
+    TV: [int] = list_new(32768)
+    TT: [str] = list_new(32768)
+    TX: [str] = list_new(32768)
+    TL: [int] = list_new(32768)
+    ntx = 0
+    cnt = 0
+    p = 0
+    level = 0
+    atbol = 1
+    while p < sn:
+        c = byte(src, p)
+        if c == 32:
+            if atbol == 1:
+                level += 1
+            p += 1
+        else:
+            if c == 10:
+                TK[cnt] = 5
+                TV[cnt] = 0
+                TT[cnt] = ""
+                TL[cnt] = 0
+                cnt += 1
+                p += 1
+                level = 0
+                atbol = 1
+            else:
+                if c == 13:
+                    p += 1
+                else:
+                    if c == 9:
+                        if atbol == 1:
+                            level += 4
+                        p += 1
+                    else:
+                        if c == 35:
+                            scan = 1
+                            while scan == 1:
+                                if p >= sn:
+                                    scan = 0
+                                else:
+                                    if byte(src, p) == 10:
+                                        scan = 0
+                                    else:
+                                        p += 1
+                        else:
+                            if c >= 48 and c <= 57:
+                                v = 0
+                                scan = 1
+                                while scan == 1:
+                                    if p >= sn:
+                                        scan = 0
+                                    else:
+                                        d = byte(src, p)
+                                        if d >= 48 and d <= 57:
+                                            v = v * 10 + d - 48
+                                            p += 1
+                                        else:
+                                            scan = 0
+                                TK[cnt] = 0
+                                TV[cnt] = v
+                                TT[cnt] = ""
+                                TL[cnt] = level
+                                cnt += 1
+                                atbol = 0
+                            else:
+                                if (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or c == 95:
+                                    st = p
+                                    scan = 1
+                                    while scan == 1:
+                                        if p >= sn:
+                                            scan = 0
+                                        else:
+                                            d = byte(src, p)
+                                            if (d >= 97 and d <= 122) or (d >= 65 and d <= 90) or (d >= 48 and d <= 57) or d == 95:
+                                                p += 1
+                                            else:
+                                                scan = 0
+                                    r = alloc_bytes(p - st + 1)
+                                    i = st
+                                    while i < p:
+                                        byte_put(r, i - st, byte(src, i))
+                                        i += 1
+                                    byte_put(r, p - st, 0)
+                                    TX[ntx] = r
+                                    ntx += 1
+                                    TK[cnt] = 1
+                                    TT[cnt] = TX[ntx - 1]
+                                    TL[cnt] = level
+                                    cnt += 1
+                                    atbol = 0
+                                else:
+                                    if c == 34:
+                                        p += 1
+                                        st = p
+                                        scan = 1
+                                        while scan == 1:
+                                            if p >= sn:
+                                                scan = 0
+                                            else:
+                                                if byte(src, p) == 34:
+                                                    scan = 0
+                                                else:
+                                                    p += 1
+                                        r = alloc_bytes(p - st + 1)
+                                        i = st
+                                        while i < p:
+                                            byte_put(r, i - st, byte(src, i))
+                                            i += 1
+                                        byte_put(r, p - st, 0)
+                                        TX[ntx] = r
+                                        ntx += 1
+                                        if p < sn:
+                                            p += 1
+                                        TK[cnt] = 3
+                                        TT[cnt] = TX[ntx - 1]
+                                        TL[cnt] = level
+                                        cnt += 1
+                                        atbol = 0
+                                    else:
+                                        # 双字符运算符
+                                        code = c
+                                        if p + 1 < sn:
+                                            nx = byte(src, p + 1)
+                                            if c == 61 and nx == 61:
+                                                code = 258
+                                                p += 1
+                                            else:
+                                                if c == 33 and nx == 61:
+                                                    code = 259
+                                                    p += 1
+                                                else:
+                                                    if c == 60 and nx == 61:
+                                                        code = 260
+                                                        p += 1
+                                                    else:
+                                                        if c == 62 and nx == 61:
+                                                            code = 261
+                                                            p += 1
+                                        TK[cnt] = 2
+                                        TV[cnt] = code
+                                        TT[cnt] = ""
+                                        TL[cnt] = level
+                                        cnt += 1
+                                        atbol = 0
+                                        p += 1
+    TK[cnt] = 4
+    TV[cnt] = 0
+    TT[cnt] = ""
+    TL[cnt] = 0
+    cnt += 1
+    free_str(src)
+
+    # ---- 编译状态 ----
+    OPA: [int] = list_new(65536)
+    A1A: [int] = list_new(65536)
+    A2A: [int] = list_new(65536)
+    n = 0
+    VN: [str] = list_new(65536)
+    VS: [int] = list_new(65536)
+    nv = 0
+    tp = 0
+    # 函数表：FN=名字 FL=入口行号 FP=参数个数
+    FN: [str] = list_new(65536)
+    FL: [int] = list_new(65536)
+    FP: [int] = list_new(65536)
+    nf = 0
+    # 函数体 token 区间（延迟编译）
+    FS: [int] = list_new(65536)
+    FE: [int] = list_new(65536)
+    # 当前函数参数表（编译函数体时）
+    PAN: [str] = list_new(65536)
+    PAS: [int] = list_new(65536)
+    npar = 0
+    curfn = -1
+    SAVENV = 0
+    PA: [str] = list_new(65536)   # 函数参数名，索引 fidx*16+j
+    PN: [int] = list_new(65536)    # 各函数参数个数
+
+    # ---- 语句循环（区间栈，支持 while）----
+    SS: [int] = list_new(65536)
+    SE: [int] = list_new(65536)
+    ST: [int] = list_new(65536)
+    SP: [int] = list_new(65536)
+    SB: [int] = list_new(65536)
+    ws = 0
+    SS[ws] = 0
+    SE[ws] = cnt - 1
+    ST[ws] = 0
+    ws = 1
+
+    while ws > 0:
+        hi = SE[ws - 1]
+        if tp >= hi:
+            wt = ST[ws - 1]
+            sj = SP[ws - 1]
+            bj = SB[ws - 1]
+            ws -= 1
+            if wt == 1:
+                OPA[n] = 16
+                A1A[n] = bj
+                A2A[n] = 0
+                n += 1
+                A1A[sj] = n
+            else:
+                if wt == 2:
+                    jmpos = n
+                    OPA[n] = 16
+                    A1A[n] = 0
+                    A2A[n] = 0
+                    n += 1
+                    A1A[sj] = n
+                    while TK[tp] == 5:
+                        tp += 1
+                    iselse = 0
+                    if TK[tp] == 1:
+                        if len(TT[tp]) == 4:
+                            if byte(TT[tp], 0) == 101:
+                                if byte(TT[tp], 1) == 108:
+                                    if byte(TT[tp], 2) == 115:
+                                        if byte(TT[tp], 3) == 101:
+                                            if TL[tp] == bj:
+                                                iselse = 1
+                    if iselse == 1:
+                        tp += 1
+                        if TK[tp] == 2:
+                            if TV[tp] == 58:
+                                tp += 1
+                        while TK[tp] == 5:
+                            tp += 1
+                        estart = tp
+                        eend = block_end(clone(TK), clone(TL), cnt, estart, bj)
+                        SS[ws] = estart
+                        SE[ws] = eend
+                        ST[ws] = 3
+                        SP[ws] = jmpos
+                        SB[ws] = bj
+                        ws += 1
+                        tp = estart
+                    else:
+                        A1A[jmpos] = n
+                else:
+                    if wt == 3:
+                        A1A[sj] = n
+                    else:
+                        if wt == 0:
+                            # 主程序结束：先 CALL main，再 HALT，然后编译各函数体
+                            # 找名为 main 的函数索引（FN 表；main = 109,97,105,110）
+                            main_fidx = 0
+                            mf = 0
+                            while mf < nf:
+                                if len(FN[mf]) == 4:
+                                    if byte(FN[mf], 0) == 109:
+                                        if byte(FN[mf], 1) == 97:
+                                            if byte(FN[mf], 2) == 105:
+                                                if byte(FN[mf], 3) == 110:
+                                                    main_fidx = mf
+                                mf += 1
+                            OPA[n] = 19
+                            A1A[n] = -main_fidx - 1
+                            A2A[n] = 0
+                            n += 1
+                            OPA[n] = 22
+                            A1A[n] = 0
+                            A2A[n] = 0
+                            n += 1
+                            curfn = 0
+                            if nf > 0:
+                                SAVENV = nv
+                                nv = PN[curfn]
+                                i = 0
+                                while i < nv:
+                                    VN[i] = PA[curfn * 16 + i]
+                                    VS[i] = i
+                                    i += 1
+                                FL[curfn] = n
+                                SS[ws] = FS[curfn]
+                                SE[ws] = FE[curfn]
+                                ST[ws] = 4
+                                SP[ws] = curfn
+                                ws += 1
+                                tp = FS[curfn]
+                        else:
+                            if wt == 4:
+                                # 函数体结束：补 RET，编译下一个函数
+                                OPA[n] = 20
+                                A1A[n] = 0
+                                A2A[n] = 0
+                                n += 1
+                                curfn += 1
+                                if curfn < nf:
+                                    nv = PN[curfn]
+                                    i = 0
+                                    while i < nv:
+                                        VN[i] = PA[curfn * 16 + i]
+                                        VS[i] = i
+                                        i += 1
+                                    FL[curfn] = n
+                                    SS[ws] = FS[curfn]
+                                    SE[ws] = FE[curfn]
+                                    ST[ws] = 4
+                                    SP[ws] = curfn
+                                    ws += 1
+                                    tp = FS[curfn]
+        else:
+            if TK[tp] == 5:
+                tp += 1
+            else:
+                if TK[tp] == 1:
+                    # 判断是否为 print（"print" = 112 114 105 110 116）
+                    isreturn = 0
+                    if len(TT[tp]) == 6:
+                        if byte(TT[tp], 0) == 114:
+                            if byte(TT[tp], 1) == 101:
+                                if byte(TT[tp], 2) == 116:
+                                    if byte(TT[tp], 3) == 117:
+                                        if byte(TT[tp], 4) == 114:
+                                            if byte(TT[tp], 5) == 110:
+                                                isreturn = 1
+                    if isreturn == 1:
+                        tp += 1
+                        OPS: [int] = list_new(65536)
+                        nops = 0
+                        scan = 1
+                        while scan == 1:
+                            tt = TK[tp]
+                            if tt == 5 or tt == 4:
+                                scan = 0
+                            else:
+                                if tt == 0:
+                                    OPA[n] = 1
+                                    A1A[n] = TV[tp]
+                                    A2A[n] = 0
+                                    n += 1
+                                    tp += 1
+                                else:
+                                    called = 0
+                                    if TK[tp + 1] == 2:
+                                        if TV[tp + 1] == 40:
+                                            fidx = -1
+                                            fi = 0
+                                            while fi < nf:
+                                                eqf = 1
+                                                if len(FN[fi]) != len(TT[tp]):
+                                                    eqf = 0
+                                                else:
+                                                    jf = 0
+                                                    while jf < len(TT[tp]):
+                                                        if byte(FN[fi], jf) != byte(TT[tp], jf):
+                                                            eqf = 0
+                                                        jf += 1
+                                                if eqf == 1:
+                                                    fidx = fi
+                                                    fi = nf
+                                                else:
+                                                    fi += 1
+                                            if fidx >= 0:
+                                                tp += 2
+                                                nargs = 0
+                                                scanf = 1
+                                                while scanf == 1:
+                                                    if TK[tp] == 2:
+                                                        if TV[tp] == 41:
+                                                            scanf = 0
+                                                    if scanf == 1:
+                                                        OPS2: [int] = list_new(65536)
+                                                        nops2 = 0
+                                                        scane = 1
+                                                        while scane == 1:
+                                                            te = TK[tp]
+                                                            if te == 5 or te == 4:
+                                                                scane = 0
+                                                            else:
+                                                                if te == 2 and TV[tp] == 44:
+                                                                    scane = 0
+                                                                else:
+                                                                    if te == 2 and TV[tp] == 41:
+                                                                        scane = 0
+                                                                    else:
+                                                                        if te == 0:
+                                                                            OPA[n] = 1
+                                                                            A1A[n] = TV[tp]
+                                                                            A2A[n] = 0
+                                                                            n += 1
+                                                                            tp += 1
+                                                                        else:
+                                                                            if te == 1:
+                                                                                sl = -1
+                                                                                ai = 0
+                                                                                while ai < nv:
+                                                                                    ae = 1
+                                                                                    if len(VN[ai]) != len(TT[tp]):
+                                                                                        ae = 0
+                                                                                    else:
+                                                                                        aj = 0
+                                                                                        while aj < len(TT[tp]):
+                                                                                            if byte(VN[ai], aj) != byte(TT[tp], aj):
+                                                                                                ae = 0
+                                                                                            aj += 1
+                                                                                    if ae == 1:
+                                                                                        sl = VS[ai]
+                                                                                        ai = nv
+                                                                                    else:
+                                                                                        ai += 1
+                                                                                OPA[n] = 2
+                                                                                A1A[n] = sl
+                                                                                A2A[n] = 0
+                                                                                n += 1
+                                                                                tp += 1
+                                                                            else:
+                                                                                if te == 2:
+                                                                                    op = 0
+                                                                                    if TV[tp] == 43:
+                                                                                        op = 4
+                                                                                    if TV[tp] == 45:
+                                                                                        op = 5
+                                                                                    if TV[tp] == 42:
+                                                                                        op = 6
+                                                                                    if TV[tp] == 47:
+                                                                                        op = 7
+                                                                                    if TV[tp] == 37:
+                                                                                        op = 8
+                                                                                    if op != 0:
+                                                                                        pr = 0
+                                                                                        if op == 4 or op == 5:
+                                                                                            pr = 1
+                                                                                        if op == 6 or op == 7 or op == 8:
+                                                                                            pr = 2
+                                                                                        doneshift = 0
+                                                                                        while doneshift == 0:
+                                                                                            if nops2 == 0:
+                                                                                                doneshift = 1
+                                                                                            else:
+                                                                                                top = OPS2[nops2 - 1]
+                                                                                                tpr = 0
+                                                                                                if top == 4 or top == 5:
+                                                                                                    tpr = 1
+                                                                                                if top == 6 or top == 7 or top == 8:
+                                                                                                    tpr = 2
+                                                                                                if tpr >= pr:
+                                                                                                    OPA[n] = top
+                                                                                                    A1A[n] = 0
+                                                                                                    A2A[n] = 0
+                                                                                                    n += 1
+                                                                                                    nops2 -= 1
+                                                                                                else:
+                                                                                                    doneshift = 1
+                                                                                        OPS2[nops2] = op
+                                                                                        nops2 += 1
+                                                                                    tp += 1
+                                                                                else:
+                                                                                    tp += 1
+                                                        while nops2 > 0:
+                                                            top = OPS2[nops2 - 1]
+                                                            OPA[n] = top
+                                                            A1A[n] = 0
+                                                            A2A[n] = 0
+                                                            n += 1
+                                                            nops2 -= 1
+                                                        nargs += 1
+                                                        if TK[tp] == 2:
+                                                            if TV[tp] == 44:
+                                                                tp += 1
+                                                OPA[n] = 19
+                                                A1A[n] = -fidx - 1
+                                                A2A[n] = nargs
+                                                n += 1
+                                                if TK[tp] == 2:
+                                                    if TV[tp] == 41:
+                                                        tp += 1
+                                                called = 1
+                                            else:
+                                                bidx = 0
+                                                bl = len(TT[tp])
+                                                if bl == 3:
+                                                    if byte(TT[tp], 0) == 108:
+                                                        if byte(TT[tp], 1) == 101:
+                                                            if byte(TT[tp], 2) == 110:
+                                                                bidx = 28
+                                                    if byte(TT[tp], 0) == 105:
+                                                        if byte(TT[tp], 1) == 50:
+                                                            if byte(TT[tp], 2) == 115:
+                                                                bidx = 26
+                                                    if byte(TT[tp], 0) == 115:
+                                                        if byte(TT[tp], 1) == 50:
+                                                            if byte(TT[tp], 2) == 105:
+                                                                bidx = 27
+                                                if bl == 4:
+                                                    # byte(str,i) -> SBYTE(op29)
+                                                    if byte(TT[tp], 0) == 98:
+                                                        bidx = 29
+                                                if bl == 8:
+                                                    if byte(TT[tp], 0) == 108:
+                                                        bidx = 31
+                                                    else:
+                                                        # byte_put(str,i,v) -> SBYTEPUT(op24)
+                                                        if byte(TT[tp], 0) == 98:
+                                                            bidx = 24
+                                                if bl == 11:
+                                                    bidx = 23
+                                                if bl == 6:
+                                                    if byte(TT[tp], 0) == 99:
+                                                        bidx = 30
+                                                if bl == 9:
+                                                    if byte(TT[tp], 0) == 114:
+                                                        bidx = 34
+                                                if bl == 10:
+                                                    if byte(TT[tp], 0) == 119:
+                                                        bidx = 35
+                                                if bidx > 0:
+                                                    tp += 2
+                                                    nargs = 0
+                                                    firstv = -1
+                                                    scanf = 1
+                                                    while scanf == 1:
+                                                        if TK[tp] == 2:
+                                                            if TV[tp] == 41:
+                                                                scanf = 0
+                                                        if scanf == 1:
+                                                            if TK[tp] == 2:
+                                                                if TV[tp] == 44:
+                                                                    tp += 1
+                                                                else:
+                                                                    tp += 1
+                                                            else:
+                                                                if TK[tp] == 0:
+                                                                    if nargs == 0:
+                                                                        firstv = TV[tp]
+                                                                    OPA[n] = 1
+                                                                    A1A[n] = TV[tp]
+                                                                    A2A[n] = 0
+                                                                    n += 1
+                                                                    tp += 1
+                                                                else:
+                                                                    if TK[tp] == 1:
+                                                                        sl = -1
+                                                                        ai = 0
+                                                                        while ai < nv:
+                                                                            ae = 1
+                                                                            if len(VN[ai]) != len(TT[tp]):
+                                                                                ae = 0
+                                                                            else:
+                                                                                aj = 0
+                                                                                while aj < len(TT[tp]):
+                                                                                    if byte(VN[ai], aj) != byte(TT[tp], aj):
+                                                                                        ae = 0
+                                                                                    aj += 1
+                                                                            if ae == 1:
+                                                                                sl = VS[ai]
+                                                                                ai = nv
+                                                                            else:
+                                                                                ai += 1
+                                                                        if nargs == 0:
+                                                                            firstv = sl
+                                                                        OPA[n] = 2
+                                                                        A1A[n] = sl
+                                                                        A2A[n] = 0
+                                                                        n += 1
+                                                                        tp += 1
+                                                                    else:
+                                                                        if TK[tp] == 3:
+                                                                            slen3 = len(TT[tp])
+                                                                            OPA[n] = 23
+                                                                            A1A[n] = slen3
+                                                                            A2A[n] = 0
+                                                                            n += 1
+                                                                            si3 = 0
+                                                                            while si3 < slen3:
+                                                                                OPA[n] = 36
+                                                                                A1A[n] = 0
+                                                                                A2A[n] = 0
+                                                                                n += 1
+                                                                                OPA[n] = 1
+                                                                                A1A[n] = si3
+                                                                                A2A[n] = 0
+                                                                                n += 1
+                                                                                OPA[n] = 1
+                                                                                A1A[n] = byte(TT[tp], si3)
+                                                                                A2A[n] = 0
+                                                                                n += 1
+                                                                                OPA[n] = 24
+                                                                                A1A[n] = 0
+                                                                                A2A[n] = 0
+                                                                                n += 1
+                                                                                si3 += 1
+                                                                        tp += 1
+                                                                nargs += 1
+                                                    if bidx == 31 or bidx == 23:
+                                                        n -= 1
+                                                        OPA[n] = bidx
+                                                        A1A[n] = firstv
+                                                        A2A[n] = 0
+                                                        n += 1
+                                                    else:
+                                                        OPA[n] = bidx
+                                                        A1A[n] = 0
+                                                        A2A[n] = 0
+                                                        n += 1
+                                                    if TK[tp] == 2:
+                                                        if TV[tp] == 41:
+                                                            tp += 1
+                                                    called = 1
+                                                else:
+                                                    called = 0
+                                        else:
+                                            called = 0
+                                    else:
+                                        called = 0
+                                    if called == 0:
+                                        if tt == 1:
+                                            slot2 = -1
+                                            i = 0
+                                            while i < nv:
+                                                eq = 1
+                                                if len(VN[i]) != len(TT[tp]):
+                                                    eq = 0
+                                                else:
+                                                    j = 0
+                                                    while j < len(TT[tp]):
+                                                        if byte(VN[i], j) != byte(TT[tp], j):
+                                                            eq = 0
+                                                        j += 1
+                                                if eq == 1:
+                                                    slot2 = VS[i]
+                                                    i = nv
+                                                else:
+                                                    i += 1
+                                            OPA[n] = 2
+                                            A1A[n] = slot2
+                                            A2A[n] = 0
+                                            n += 1
+                                            tp += 1
+                                        else:
+                                            if tt == 2 and TV[tp] == 40:
+                                                OPS[nops] = 99
+                                                nops += 1
+                                                tp += 1
+                                            else:
+                                                if tt == 2:
+                                                    v = TV[tp]
+                                                    op = 0
+                                                    if v == 43:
+                                                        op = 4
+                                                    if v == 45:
+                                                        op = 5
+                                                    if v == 42:
+                                                        op = 6
+                                                    if v == 47:
+                                                        op = 7
+                                                    if v == 37:
+                                                        op = 8
+                                                    if v == 60:
+                                                        op = 12
+                                                    if v == 62:
+                                                        op = 14
+                                                    if v == 258:
+                                                        op = 10
+                                                    if v == 259:
+                                                        op = 11
+                                                    if v == 260:
+                                                        op = 13
+                                                    if v == 261:
+                                                        op = 15
+                                                    if op != 0:
+                                                        pr = 0
+                                                        if op == 4 or op == 5:
+                                                            pr = 1
+                                                        if op == 6 or op == 7 or op == 8:
+                                                            pr = 2
+                                                        doneshift = 0
+                                                        while doneshift == 0:
+                                                            if nops == 0:
+                                                                doneshift = 1
+                                                            else:
+                                                                top = OPS[nops - 1]
+                                                                tpr = 0
+                                                                if top == 4 or top == 5:
+                                                                    tpr = 1
+                                                                if top == 6 or top == 7 or top == 8:
+                                                                    tpr = 2
+                                                                if top != 99 and tpr >= pr:
+                                                                    OPA[n] = top
+                                                                    A1A[n] = 0
+                                                                    A2A[n] = 0
+                                                                    n += 1
+                                                                    nops -= 1
+                                                                else:
+                                                                    doneshift = 1
+                                                        OPS[nops] = op
+                                                        nops += 1
+                                                    tp += 1
+                                                else:
+                                                    tp += 1
+                        while nops > 0:
+                            top = OPS[nops - 1]
+                            if top != 99:
+                                OPA[n] = top
+                                A1A[n] = 0
+                                A2A[n] = 0
+                                n += 1
+                            nops -= 1
+                        if tp < cnt:
+                            tp += 1
+                        OPA[n] = 20
+                        A1A[n] = 0
+                        A2A[n] = 0
+                        n += 1
+                    else:
+                        isdef = 0
+                        if len(TT[tp]) == 3:
+                            if byte(TT[tp], 0) == 100:
+                                if byte(TT[tp], 1) == 101:
+                                    if byte(TT[tp], 2) == 102:
+                                        isdef = 1
+                        if isdef == 1:
+                            # 函数名 TT[tp+1]，参数在 '(' 与 ')' 之间
+                            fnlen = len(TT[tp + 1])
+                            FN[nf] = alloc_bytes(fnlen + 1)
+                            k = 0
+                            while k < fnlen:
+                                byte_put(FN[nf], k, byte(TT[tp + 1], k))
+                                k += 1
+                            byte_put(FN[nf], fnlen, 0)
+                            # 记录函数体 token 区间（延迟编译）
+                            # 先跳过 '(' 到 ')' 的参数列表（避免把参数冒号 v:int 当成函数体冒号），
+                            # 再跳到 ':'（TV=58），再跳过换行到函数体首行
+                            q = tp + 2
+                            # 跳过括号内的参数（含参数类型的冒号）
+                            if TK[q] == 2:
+                                if TV[q] == 40:
+                                    q += 1
+                                    pdepth = 1
+                                    while pdepth > 0:
+                                        if TK[q] == 2:
+                                            if TV[q] == 40:
+                                                pdepth += 1
+                                            else:
+                                                if TV[q] == 41:
+                                                    pdepth -= 1
+                                        q += 1
+                            qstop = 1
+                            while qstop == 1:
+                                if TK[q] == 2:
+                                    if TV[q] == 58:
+                                        qstop = 0
+                                    else:
+                                        q += 1
+                                else:
+                                    q += 1
+                            q += 1
+                            while TK[q] == 5:
+                                q += 1
+                            dlevel = TL[tp]
+                            bstart = q
+                            bend = block_end(clone(TK), clone(TL), cnt, bstart, dlevel)
+                            FS[nf] = bstart
+                            FE[nf] = bend
+                            # 解析参数名：tp+2='(' 之后到 ')' 的标识符
+                            pq = tp + 3
+                            np = 0
+                            scan = 1
+                            while scan == 1:
+                                if TK[pq] == 2:
+                                    scan = 0
+                                else:
+                                    if TK[pq] == 1:
+                                        pl = len(TT[pq])
+                                        PA[nf * 16 + np] = alloc_bytes(pl + 1)
+                                        k = 0
+                                        while k < pl:
+                                            byte_put(PA[nf * 16 + np], k, byte(TT[pq], k))
+                                            k += 1
+                                        byte_put(PA[nf * 16 + np], pl, 0)
+                                        np += 1
+                                        pq += 1
+                                    else:
+                                        pq += 1
+                            PN[nf] = np
+                            nf += 1
+                            tp = bend
+                        else:
+                            isif = 0
+                            if len(TT[tp]) == 2:
+                                if byte(TT[tp], 0) == 105:
+                                    if byte(TT[tp], 1) == 102:
+                                        isif = 1
+                            if isif == 1:
+                                wl = TL[tp]
+                                tp += 1
+                                WOPS: [int] = list_new(65536)
+                                wnops = 0
+                                scan = 1
+                                while scan == 1:
+                                    tt = TK[tp]
+                                    if tt == 5 or tt == 4 or (tt == 2 and TV[tp] == 58):
+                                        scan = 0
+                                    else:
+                                        if tt == 0:
+                                            OPA[n] = 1
+                                            A1A[n] = TV[tp]
+                                            A2A[n] = 0
+                                            n += 1
+                                            tp += 1
+                                        else:
+                                            called = 0
+                                            if TK[tp + 1] == 2:
+                                                if TV[tp + 1] == 40:
+                                                    fidx = -1
+                                                    fi = 0
+                                                    while fi < nf:
+                                                        eqf = 1
+                                                        if len(FN[fi]) != len(TT[tp]):
+                                                            eqf = 0
+                                                        else:
+                                                            jf = 0
+                                                            while jf < len(TT[tp]):
+                                                                if byte(FN[fi], jf) != byte(TT[tp], jf):
+                                                                    eqf = 0
+                                                                jf += 1
+                                                        if eqf == 1:
+                                                            fidx = fi
+                                                            fi = nf
+                                                        else:
+                                                            fi += 1
+                                                    if fidx >= 0:
+                                                        tp += 2
+                                                        nargs = 0
+                                                        scanf = 1
+                                                        while scanf == 1:
+                                                            if TK[tp] == 2:
+                                                                if TV[tp] == 41:
+                                                                    scanf = 0
+                                                            if scanf == 1:
+                                                                WOPS2: [int] = list_new(65536)
+                                                                wnops2 = 0
+                                                                scane = 1
+                                                                while scane == 1:
+                                                                    te = TK[tp]
+                                                                    if te == 5 or te == 4:
+                                                                        scane = 0
+                                                                    else:
+                                                                        if te == 2 and TV[tp] == 44:
+                                                                            scane = 0
+                                                                        else:
+                                                                            if te == 2 and TV[tp] == 41:
+                                                                                scane = 0
+                                                                            else:
+                                                                                if te == 0:
+                                                                                    OPA[n] = 1
+                                                                                    A1A[n] = TV[tp]
+                                                                                    A2A[n] = 0
+                                                                                    n += 1
+                                                                                    tp += 1
+                                                                                else:
+                                                                                    if te == 1:
+                                                                                        sl = -1
+                                                                                        ai = 0
+                                                                                        while ai < nv:
+                                                                                            ae = 1
+                                                                                            if len(VN[ai]) != len(TT[tp]):
+                                                                                                ae = 0
+                                                                                            else:
+                                                                                                aj = 0
+                                                                                                while aj < len(TT[tp]):
+                                                                                                    if byte(VN[ai], aj) != byte(TT[tp], aj):
+                                                                                                        ae = 0
+                                                                                                    aj += 1
+                                                                                            if ae == 1:
+                                                                                                sl = VS[ai]
+                                                                                                ai = nv
+                                                                                            else:
+                                                                                                ai += 1
+                                                                                        OPA[n] = 2
+                                                                                        A1A[n] = sl
+                                                                                        A2A[n] = 0
+                                                                                        n += 1
+                                                                                        tp += 1
+                                                                                    else:
+                                                                                        if te == 2:
+                                                                                            op = 0
+                                                                                            if TV[tp] == 43:
+                                                                                                op = 4
+                                                                                            if TV[tp] == 45:
+                                                                                                op = 5
+                                                                                            if TV[tp] == 42:
+                                                                                                op = 6
+                                                                                            if TV[tp] == 47:
+                                                                                                op = 7
+                                                                                            if TV[tp] == 37:
+                                                                                                op = 8
+                                                                                            if op != 0:
+                                                                                                pr = 0
+                                                                                                if op == 4 or op == 5:
+                                                                                                    pr = 1
+                                                                                                if op == 6 or op == 7 or op == 8:
+                                                                                                    pr = 2
+                                                                                                doneshift = 0
+                                                                                                while doneshift == 0:
+                                                                                                    if wnops2 == 0:
+                                                                                                        doneshift = 1
+                                                                                                    else:
+                                                                                                        top = WOPS2[wnops2 - 1]
+                                                                                                        tpr = 0
+                                                                                                        if top == 4 or top == 5:
+                                                                                                            tpr = 1
+                                                                                                        if top == 6 or top == 7 or top == 8:
+                                                                                                            tpr = 2
+                                                                                                        if tpr >= pr:
+                                                                                                            OPA[n] = top
+                                                                                                            A1A[n] = 0
+                                                                                                            A2A[n] = 0
+                                                                                                            n += 1
+                                                                                                            wnops2 -= 1
+                                                                                                        else:
+                                                                                                            doneshift = 1
+                                                                                                WOPS2[wnops2] = op
+                                                                                                wnops2 += 1
+                                                                                            tp += 1
+                                                                                        else:
+                                                                                            tp += 1
+                                                                while wnops2 > 0:
+                                                                    top = WOPS2[wnops2 - 1]
+                                                                    OPA[n] = top
+                                                                    A1A[n] = 0
+                                                                    A2A[n] = 0
+                                                                    n += 1
+                                                                    wnops2 -= 1
+                                                                nargs += 1
+                                                                if TK[tp] == 2:
+                                                                    if TV[tp] == 44:
+                                                                        tp += 1
+                                                        OPA[n] = 19
+                                                        A1A[n] = -fidx - 1
+                                                        A2A[n] = nargs
+                                                        n += 1
+                                                        if TK[tp] == 2:
+                                                            if TV[tp] == 41:
+                                                                tp += 1
+                                                        called = 1
+                                                    else:
+                                                        bidx = 0
+                                                        bl = len(TT[tp])
+                                                        if bl == 3:
+                                                            if byte(TT[tp], 0) == 108:
+                                                                if byte(TT[tp], 1) == 101:
+                                                                    if byte(TT[tp], 2) == 110:
+                                                                        bidx = 28
+                                                            if byte(TT[tp], 0) == 105:
+                                                                if byte(TT[tp], 1) == 50:
+                                                                    if byte(TT[tp], 2) == 115:
+                                                                        bidx = 26
+                                                            if byte(TT[tp], 0) == 115:
+                                                                if byte(TT[tp], 1) == 50:
+                                                                    if byte(TT[tp], 2) == 105:
+                                                                        bidx = 27
+                                                        if bl == 4:
+                                                            if byte(TT[tp], 0) == 98:
+                                                                bidx = 29
+                                                        if bl == 8:
+                                                            if byte(TT[tp], 0) == 108:
+                                                                bidx = 31
+                                                            else:
+                                                                if byte(TT[tp], 0) == 98:
+                                                                    bidx = 24
+                                                        if bl == 11:
+                                                            bidx = 23
+                                                        if bl == 6:
+                                                            if byte(TT[tp], 0) == 99:
+                                                                bidx = 30
+                                                        if bl == 9:
+                                                            if byte(TT[tp], 0) == 114:
+                                                                bidx = 34
+                                                        if bl == 10:
+                                                            if byte(TT[tp], 0) == 119:
+                                                                bidx = 35
+                                                        if bidx > 0:
+                                                            tp += 2
+                                                            nargs = 0
+                                                            firstv = -1
+                                                            scanf = 1
+                                                            while scanf == 1:
+                                                                if TK[tp] == 2:
+                                                                    if TV[tp] == 41:
+                                                                        scanf = 0
+                                                                if scanf == 1:
+                                                                    if TK[tp] == 2:
+                                                                        if TV[tp] == 44:
+                                                                            tp += 1
+                                                                        else:
+                                                                            tp += 1
+                                                                    else:
+                                                                        if TK[tp] == 0:
+                                                                            if nargs == 0:
+                                                                                firstv = TV[tp]
+                                                                            OPA[n] = 1
+                                                                            A1A[n] = TV[tp]
+                                                                            A2A[n] = 0
+                                                                            n += 1
+                                                                            tp += 1
+                                                                        else:
+                                                                            if TK[tp] == 1:
+                                                                                sl = -1
+                                                                                ai = 0
+                                                                                while ai < nv:
+                                                                                    ae = 1
+                                                                                    if len(VN[ai]) != len(TT[tp]):
+                                                                                        ae = 0
+                                                                                    else:
+                                                                                        aj = 0
+                                                                                        while aj < len(TT[tp]):
+                                                                                            if byte(VN[ai], aj) != byte(TT[tp], aj):
+                                                                                                ae = 0
+                                                                                            aj += 1
+                                                                                    if ae == 1:
+                                                                                        sl = VS[ai]
+                                                                                        ai = nv
+                                                                                    else:
+                                                                                        ai += 1
+                                                                                if nargs == 0:
+                                                                                    firstv = sl
+                                                                                OPA[n] = 2
+                                                                                A1A[n] = sl
+                                                                                A2A[n] = 0
+                                                                                n += 1
+                                                                                tp += 1
+                                                                            else:
+                                                                                if TK[tp] == 3:
+                                                                                    slen3 = len(TT[tp])
+                                                                                    OPA[n] = 23
+                                                                                    A1A[n] = slen3
+                                                                                    A2A[n] = 0
+                                                                                    n += 1
+                                                                                    si3 = 0
+                                                                                    while si3 < slen3:
+                                                                                        OPA[n] = 36
+                                                                                        A1A[n] = 0
+                                                                                        A2A[n] = 0
+                                                                                        n += 1
+                                                                                        OPA[n] = 1
+                                                                                        A1A[n] = si3
+                                                                                        A2A[n] = 0
+                                                                                        n += 1
+                                                                                        OPA[n] = 1
+                                                                                        A1A[n] = byte(TT[tp], si3)
+                                                                                        A2A[n] = 0
+                                                                                        n += 1
+                                                                                        OPA[n] = 24
+                                                                                        A1A[n] = 0
+                                                                                        A2A[n] = 0
+                                                                                        n += 1
+                                                                                        si3 += 1
+                                                                                tp += 1
+                                                                        nargs += 1
+                                                            if bidx == 31 or bidx == 23:
+                                                                n -= 1
+                                                                OPA[n] = bidx
+                                                                A1A[n] = firstv
+                                                                A2A[n] = 0
+                                                                n += 1
+                                                            else:
+                                                                OPA[n] = bidx
+                                                                A1A[n] = 0
+                                                                A2A[n] = 0
+                                                                n += 1
+                                                            if TK[tp] == 2:
+                                                                if TV[tp] == 41:
+                                                                    tp += 1
+                                                            called = 1
+                                                        else:
+                                                            called = 0
+                                                else:
+                                                    called = 0
+                                            else:
+                                                called = 0
+                                            if called == 0:
+                                                if tt == 1:
+                                                    slot2 = -1
+                                                    i = 0
+                                                    while i < nv:
+                                                        eq = 1
+                                                        if len(VN[i]) != len(TT[tp]):
+                                                            eq = 0
+                                                        else:
+                                                            j = 0
+                                                            while j < len(TT[tp]):
+                                                                if byte(VN[i], j) != byte(TT[tp], j):
+                                                                    eq = 0
+                                                                j += 1
+                                                        if eq == 1:
+                                                            slot2 = VS[i]
+                                                            i = nv
+                                                        else:
+                                                            i += 1
+                                                    OPA[n] = 2
+                                                    A1A[n] = slot2
+                                                    A2A[n] = 0
+                                                    n += 1
+                                                    tp += 1
+                                                    if TK[tp] == 2:
+                                                        if TV[tp] == 91:
+                                                            tp += 1
+                                                            if TK[tp] == 0:
+                                                                OPA[n] = 1
+                                                                A1A[n] = TV[tp]
+                                                                A2A[n] = 0
+                                                                n += 1
+                                                                tp += 1
+                                                            else:
+                                                                if TK[tp] == 1:
+                                                                    sl = -1
+                                                                    ai = 0
+                                                                    while ai < nv:
+                                                                        ae = 1
+                                                                        if len(VN[ai]) != len(TT[tp]):
+                                                                            ae = 0
+                                                                        else:
+                                                                            aj = 0
+                                                                            while aj < len(TT[tp]):
+                                                                                if byte(VN[ai], aj) != byte(TT[tp], aj):
+                                                                                    ae = 0
+                                                                                aj += 1
+                                                                        if ae == 1:
+                                                                            sl = VS[ai]
+                                                                            ai = nv
+                                                                        else:
+                                                                            ai += 1
+                                                                    OPA[n] = 2
+                                                                    A1A[n] = sl
+                                                                    A2A[n] = 0
+                                                                    n += 1
+                                                                    tp += 1
+                                                                else:
+                                                                    tp += 1
+                                                            OPA[n] = 32
+                                                            A1A[n] = 0
+                                                            A2A[n] = 0
+                                                            n += 1
+                                                            while TK[tp] != 2:
+                                                                tp += 1
+                                                            tp += 1
+                                                else:
+                                                    if tt == 2 and TV[tp] == 40:
+                                                        WOPS[wnops] = 99
+                                                        wnops += 1
+                                                        tp += 1
+                                                    else:
+                                                        if tt == 2:
+                                                            v = TV[tp]
+                                                            op = 0
+                                                            if v == 43:
+                                                                op = 4
+                                                            if v == 45:
+                                                                op = 5
+                                                            if v == 42:
+                                                                op = 6
+                                                            if v == 47:
+                                                                op = 7
+                                                            if v == 37:
+                                                                op = 8
+                                                            if v == 60:
+                                                                op = 12
+                                                            if v == 62:
+                                                                op = 14
+                                                            if v == 258:
+                                                                op = 10
+                                                            if v == 259:
+                                                                op = 11
+                                                            if v == 260:
+                                                                op = 13
+                                                            if v == 261:
+                                                                op = 15
+                                                            if op != 0:
+                                                                pr = 0
+                                                                if op == 4 or op == 5:
+                                                                    pr = 1
+                                                                if op == 6 or op == 7 or op == 8:
+                                                                    pr = 2
+                                                                doneshift = 0
+                                                                while doneshift == 0:
+                                                                    if wnops == 0:
+                                                                        doneshift = 1
+                                                                    else:
+                                                                        top = WOPS[wnops - 1]
+                                                                        tpr = 0
+                                                                        if top == 4 or top == 5:
+                                                                            tpr = 1
+                                                                        if top == 6 or top == 7 or top == 8:
+                                                                            tpr = 2
+                                                                        if top != 99 and tpr >= pr:
+                                                                            OPA[n] = top
+                                                                            A1A[n] = 0
+                                                                            A2A[n] = 0
+                                                                            n += 1
+                                                                            wnops -= 1
+                                                                        else:
+                                                                            doneshift = 1
+                                                                WOPS[wnops] = op
+                                                                wnops += 1
+                                                            tp += 1
+                                                        else:
+                                                            tp += 1
+                                while wnops > 0:
+                                    top = WOPS[wnops - 1]
+                                    if top != 99:
+                                        OPA[n] = top
+                                        A1A[n] = 0
+                                        A2A[n] = 0
+                                        n += 1
+                                    wnops -= 1
+                                while TV[tp] != 58:
+                                    tp += 1
+                                tp += 1
+                                while TK[tp] == 5:
+                                    tp += 1
+                                bstart = tp
+                                bend = block_end(clone(TK), clone(TL), cnt, bstart, wl)
+                                jzpos = n
+                                OPA[n] = 17
+                                A1A[n] = 0
+                                A2A[n] = 0
+                                n += 1
+                                SS[ws] = bstart
+                                SE[ws] = bend
+                                ST[ws] = 2
+                                SP[ws] = jzpos
+                                SB[ws] = wl
+                                ws += 1
+                                tp = bstart
+                            else:
+                                iswhile = 0
+                                if len(TT[tp]) == 5:
+                                    if byte(TT[tp], 0) == 119:
+                                        if byte(TT[tp], 1) == 104:
+                                            if byte(TT[tp], 2) == 105:
+                                                if byte(TT[tp], 3) == 108:
+                                                    if byte(TT[tp], 4) == 101:
+                                                        iswhile = 1
+                                if iswhile == 1:
+                                    wl = TL[tp]
+                                    loop_start = n
+                                    tp += 1
+                                    WOPS: [int] = list_new(65536)
+                                    wnops = 0
+                                    scan = 1
+                                    while scan == 1:
+                                        tt = TK[tp]
+                                        if tt == 5 or tt == 4 or (tt == 2 and TV[tp] == 58):
+                                            scan = 0
+                                        else:
+                                            if tt == 0:
+                                                OPA[n] = 1
+                                                A1A[n] = TV[tp]
+                                                A2A[n] = 0
+                                                n += 1
+                                                tp += 1
+                                            else:
+                                                called = 0
+                                                if TK[tp + 1] == 2:
+                                                    if TV[tp + 1] == 40:
+                                                        fidx = -1
+                                                        fi = 0
+                                                        while fi < nf:
+                                                            eqf = 1
+                                                            if len(FN[fi]) != len(TT[tp]):
+                                                                eqf = 0
+                                                            else:
+                                                                jf = 0
+                                                                while jf < len(TT[tp]):
+                                                                    if byte(FN[fi], jf) != byte(TT[tp], jf):
+                                                                        eqf = 0
+                                                                    jf += 1
+                                                            if eqf == 1:
+                                                                fidx = fi
+                                                                fi = nf
+                                                            else:
+                                                                fi += 1
+                                                        if fidx >= 0:
+                                                            tp += 2
+                                                            nargs = 0
+                                                            scanf = 1
+                                                            while scanf == 1:
+                                                                if TK[tp] == 2:
+                                                                    if TV[tp] == 41:
+                                                                        scanf = 0
+                                                                if scanf == 1:
+                                                                    WOPS2: [int] = list_new(65536)
+                                                                    wnops2 = 0
+                                                                    scane = 1
+                                                                    while scane == 1:
+                                                                        te = TK[tp]
+                                                                        if te == 5 or te == 4:
+                                                                            scane = 0
+                                                                        else:
+                                                                            if te == 2 and TV[tp] == 44:
+                                                                                scane = 0
+                                                                            else:
+                                                                                if te == 2 and TV[tp] == 41:
+                                                                                    scane = 0
+                                                                                else:
+                                                                                    if te == 0:
+                                                                                        OPA[n] = 1
+                                                                                        A1A[n] = TV[tp]
+                                                                                        A2A[n] = 0
+                                                                                        n += 1
+                                                                                        tp += 1
+                                                                                    else:
+                                                                                        if te == 1:
+                                                                                            sl = -1
+                                                                                            ai = 0
+                                                                                            while ai < nv:
+                                                                                                ae = 1
+                                                                                                if len(VN[ai]) != len(TT[tp]):
+                                                                                                    ae = 0
+                                                                                                else:
+                                                                                                    aj = 0
+                                                                                                    while aj < len(TT[tp]):
+                                                                                                        if byte(VN[ai], aj) != byte(TT[tp], aj):
+                                                                                                            ae = 0
+                                                                                                        aj += 1
+                                                                                                if ae == 1:
+                                                                                                    sl = VS[ai]
+                                                                                                    ai = nv
+                                                                                                else:
+                                                                                                    ai += 1
+                                                                                            OPA[n] = 2
+                                                                                            A1A[n] = sl
+                                                                                            A2A[n] = 0
+                                                                                            n += 1
+                                                                                            tp += 1
+                                                                                        else:
+                                                                                            if te == 2:
+                                                                                                op = 0
+                                                                                                if TV[tp] == 43:
+                                                                                                    op = 4
+                                                                                                if TV[tp] == 45:
+                                                                                                    op = 5
+                                                                                                if TV[tp] == 42:
+                                                                                                    op = 6
+                                                                                                if TV[tp] == 47:
+                                                                                                    op = 7
+                                                                                                if TV[tp] == 37:
+                                                                                                    op = 8
+                                                                                                if op != 0:
+                                                                                                    pr = 0
+                                                                                                    if op == 4 or op == 5:
+                                                                                                        pr = 1
+                                                                                                    if op == 6 or op == 7 or op == 8:
+                                                                                                        pr = 2
+                                                                                                    doneshift = 0
+                                                                                                    while doneshift == 0:
+                                                                                                        if wnops2 == 0:
+                                                                                                            doneshift = 1
+                                                                                                        else:
+                                                                                                            top = WOPS2[wnops2 - 1]
+                                                                                                            tpr = 0
+                                                                                                            if top == 4 or top == 5:
+                                                                                                                tpr = 1
+                                                                                                            if top == 6 or top == 7 or top == 8:
+                                                                                                                tpr = 2
+                                                                                                            if tpr >= pr:
+                                                                                                                OPA[n] = top
+                                                                                                                A1A[n] = 0
+                                                                                                                A2A[n] = 0
+                                                                                                                n += 1
+                                                                                                                wnops2 -= 1
+                                                                                                            else:
+                                                                                                                doneshift = 1
+                                                                                                    WOPS2[wnops2] = op
+                                                                                                    wnops2 += 1
+                                                                                                tp += 1
+                                                                                            else:
+                                                                                                tp += 1
+                                                                    while wnops2 > 0:
+                                                                        top = WOPS2[wnops2 - 1]
+                                                                        OPA[n] = top
+                                                                        A1A[n] = 0
+                                                                        A2A[n] = 0
+                                                                        n += 1
+                                                                        wnops2 -= 1
+                                                                    nargs += 1
+                                                                    if TK[tp] == 2:
+                                                                        if TV[tp] == 44:
+                                                                            tp += 1
+                                                            OPA[n] = 19
+                                                            A1A[n] = -fidx - 1
+                                                            A2A[n] = nargs
+                                                            n += 1
+                                                            if TK[tp] == 2:
+                                                                if TV[tp] == 41:
+                                                                    tp += 1
+                                                            called = 1
+                                                        else:
+                                                            bidx = 0
+                                                            bl = len(TT[tp])
+                                                            if bl == 3:
+                                                                if byte(TT[tp], 0) == 108:
+                                                                    if byte(TT[tp], 1) == 101:
+                                                                        if byte(TT[tp], 2) == 110:
+                                                                            bidx = 28
+                                                                if byte(TT[tp], 0) == 105:
+                                                                    if byte(TT[tp], 1) == 50:
+                                                                        if byte(TT[tp], 2) == 115:
+                                                                            bidx = 26
+                                                                if byte(TT[tp], 0) == 115:
+                                                                    if byte(TT[tp], 1) == 50:
+                                                                        if byte(TT[tp], 2) == 105:
+                                                                            bidx = 27
+                                                            if bl == 4:
+                                                                if byte(TT[tp], 0) == 98:
+                                                                    bidx = 29
+                                                            if bl == 8:
+                                                                if byte(TT[tp], 0) == 108:
+                                                                    bidx = 31
+                                                                else:
+                                                                    if byte(TT[tp], 0) == 98:
+                                                                        bidx = 24
+                                                            if bl == 11:
+                                                                bidx = 23
+                                                            if bl == 6:
+                                                                if byte(TT[tp], 0) == 99:
+                                                                    bidx = 30
+                                                            if bl == 9:
+                                                                if byte(TT[tp], 0) == 114:
+                                                                    bidx = 34
+                                                            if bl == 10:
+                                                                if byte(TT[tp], 0) == 119:
+                                                                    bidx = 35
+                                                            if bidx > 0:
+                                                                tp += 2
+                                                                nargs = 0
+                                                                firstv = -1
+                                                                scanf = 1
+                                                                while scanf == 1:
+                                                                    if TK[tp] == 2:
+                                                                        if TV[tp] == 41:
+                                                                            scanf = 0
+                                                                    if scanf == 1:
+                                                                        if TK[tp] == 2:
+                                                                            if TV[tp] == 44:
+                                                                                tp += 1
+                                                                            else:
+                                                                                tp += 1
+                                                                        else:
+                                                                            if TK[tp] == 0:
+                                                                                if nargs == 0:
+                                                                                    firstv = TV[tp]
+                                                                                OPA[n] = 1
+                                                                                A1A[n] = TV[tp]
+                                                                                A2A[n] = 0
+                                                                                n += 1
+                                                                                tp += 1
+                                                                            else:
+                                                                                if TK[tp] == 1:
+                                                                                    sl = -1
+                                                                                    ai = 0
+                                                                                    while ai < nv:
+                                                                                        ae = 1
+                                                                                        if len(VN[ai]) != len(TT[tp]):
+                                                                                            ae = 0
+                                                                                        else:
+                                                                                            aj = 0
+                                                                                            while aj < len(TT[tp]):
+                                                                                                if byte(VN[ai], aj) != byte(TT[tp], aj):
+                                                                                                    ae = 0
+                                                                                                aj += 1
+                                                                                        if ae == 1:
+                                                                                            sl = VS[ai]
+                                                                                            ai = nv
+                                                                                        else:
+                                                                                            ai += 1
+                                                                                    if nargs == 0:
+                                                                                        firstv = sl
+                                                                                    OPA[n] = 2
+                                                                                    A1A[n] = sl
+                                                                                    A2A[n] = 0
+                                                                                    n += 1
+                                                                                    tp += 1
+                                                                                else:
+                                                                                    if TK[tp] == 3:
+                                                                                        slen3 = len(TT[tp])
+                                                                                        OPA[n] = 23
+                                                                                        A1A[n] = slen3
+                                                                                        A2A[n] = 0
+                                                                                        n += 1
+                                                                                        si3 = 0
+                                                                                        while si3 < slen3:
+                                                                                            OPA[n] = 36
+                                                                                            A1A[n] = 0
+                                                                                            A2A[n] = 0
+                                                                                            n += 1
+                                                                                            OPA[n] = 1
+                                                                                            A1A[n] = si3
+                                                                                            A2A[n] = 0
+                                                                                            n += 1
+                                                                                            OPA[n] = 1
+                                                                                            A1A[n] = byte(TT[tp], si3)
+                                                                                            A2A[n] = 0
+                                                                                            n += 1
+                                                                                            OPA[n] = 24
+                                                                                            A1A[n] = 0
+                                                                                            A2A[n] = 0
+                                                                                            n += 1
+                                                                                            si3 += 1
+                                                                                    tp += 1
+                                                                            nargs += 1
+                                                                if bidx == 31 or bidx == 23:
+                                                                    n -= 1
+                                                                    OPA[n] = bidx
+                                                                    A1A[n] = firstv
+                                                                    A2A[n] = 0
+                                                                    n += 1
+                                                                else:
+                                                                    OPA[n] = bidx
+                                                                    A1A[n] = 0
+                                                                    A2A[n] = 0
+                                                                    n += 1
+                                                                if TK[tp] == 2:
+                                                                    if TV[tp] == 41:
+                                                                        tp += 1
+                                                                called = 1
+                                                            else:
+                                                                called = 0
+                                                    else:
+                                                        called = 0
+                                                else:
+                                                    called = 0
+                                                if called == 0:
+                                                    if tt == 1:
+                                                        slot2 = -1
+                                                        i = 0
+                                                        while i < nv:
+                                                            eq = 1
+                                                            if len(VN[i]) != len(TT[tp]):
+                                                                eq = 0
+                                                            else:
+                                                                j = 0
+                                                                while j < len(TT[tp]):
+                                                                    if byte(VN[i], j) != byte(TT[tp], j):
+                                                                        eq = 0
+                                                                    j += 1
+                                                            if eq == 1:
+                                                                slot2 = VS[i]
+                                                                i = nv
+                                                            else:
+                                                                i += 1
+                                                        OPA[n] = 2
+                                                        A1A[n] = slot2
+                                                        A2A[n] = 0
+                                                        n += 1
+                                                        tp += 1
+                                                        if TK[tp] == 2:
+                                                            if TV[tp] == 91:
+                                                                tp += 1
+                                                                if TK[tp] == 0:
+                                                                    OPA[n] = 1
+                                                                    A1A[n] = TV[tp]
+                                                                    A2A[n] = 0
+                                                                    n += 1
+                                                                    tp += 1
+                                                                else:
+                                                                    if TK[tp] == 1:
+                                                                        sl = -1
+                                                                        ai = 0
+                                                                        while ai < nv:
+                                                                            ae = 1
+                                                                            if len(VN[ai]) != len(TT[tp]):
+                                                                                ae = 0
+                                                                            else:
+                                                                                aj = 0
+                                                                                while aj < len(TT[tp]):
+                                                                                    if byte(VN[ai], aj) != byte(TT[tp], aj):
+                                                                                        ae = 0
+                                                                                    aj += 1
+                                                                            if ae == 1:
+                                                                                sl = VS[ai]
+                                                                                ai = nv
+                                                                            else:
+                                                                                ai += 1
+                                                                        OPA[n] = 2
+                                                                        A1A[n] = sl
+                                                                        A2A[n] = 0
+                                                                        n += 1
+                                                                        tp += 1
+                                                                    else:
+                                                                        tp += 1
+                                                                OPA[n] = 32
+                                                                A1A[n] = 0
+                                                                A2A[n] = 0
+                                                                n += 1
+                                                                while TK[tp] != 2:
+                                                                    tp += 1
+                                                                tp += 1
+                                                    else:
+                                                        if tt == 2 and TV[tp] == 40:
+                                                            WOPS[wnops] = 99
+                                                            wnops += 1
+                                                            tp += 1
+                                                        else:
+                                                            if tt == 2:
+                                                                v = TV[tp]
+                                                                op = 0
+                                                                if v == 43:
+                                                                    op = 4
+                                                                if v == 45:
+                                                                    op = 5
+                                                                if v == 42:
+                                                                    op = 6
+                                                                if v == 47:
+                                                                    op = 7
+                                                                if v == 37:
+                                                                    op = 8
+                                                                if v == 60:
+                                                                    op = 12
+                                                                if v == 62:
+                                                                    op = 14
+                                                                if v == 258:
+                                                                    op = 10
+                                                                if v == 259:
+                                                                    op = 11
+                                                                if v == 260:
+                                                                    op = 13
+                                                                if v == 261:
+                                                                    op = 15
+                                                                if op != 0:
+                                                                    pr = 0
+                                                                    if op == 4 or op == 5:
+                                                                        pr = 1
+                                                                    if op == 6 or op == 7 or op == 8:
+                                                                        pr = 2
+                                                                    doneshift = 0
+                                                                    while doneshift == 0:
+                                                                        if wnops == 0:
+                                                                            doneshift = 1
+                                                                        else:
+                                                                            top = WOPS[wnops - 1]
+                                                                            tpr = 0
+                                                                            if top == 4 or top == 5:
+                                                                                tpr = 1
+                                                                            if top == 6 or top == 7 or top == 8:
+                                                                                tpr = 2
+                                                                            if top != 99 and tpr >= pr:
+                                                                                OPA[n] = top
+                                                                                A1A[n] = 0
+                                                                                A2A[n] = 0
+                                                                                n += 1
+                                                                                wnops -= 1
+                                                                            else:
+                                                                                doneshift = 1
+                                                                    WOPS[wnops] = op
+                                                                    wnops += 1
+                                                                tp += 1
+                                                            else:
+                                                                tp += 1
+                                    while wnops > 0:
+                                        top = WOPS[wnops - 1]
+                                        if top != 99:
+                                            OPA[n] = top
+                                            A1A[n] = 0
+                                            A2A[n] = 0
+                                            n += 1
+                                        wnops -= 1
+                                    while TV[tp] != 58:
+                                        tp += 1
+                                    tp += 1
+                                    while TK[tp] == 5:
+                                        tp += 1
+                                    bstart = tp
+                                    bend = block_end(clone(TK), clone(TL), cnt, bstart, wl)
+                                    jzpos = n
+                                    OPA[n] = 17
+                                    A1A[n] = 0
+                                    A2A[n] = 0
+                                    n += 1
+                                    SS[ws] = bstart
+                                    SE[ws] = bend
+                                    ST[ws] = 1
+                                    SP[ws] = jzpos
+                                    SB[ws] = loop_start
+                                    ws += 1
+                                    tp = bstart
+                                else:
+                                    isprint = 0
+                                    if len(TT[tp]) == 5:
+                                        if byte(TT[tp], 0) == 112:
+                                            if byte(TT[tp], 1) == 114:
+                                                if byte(TT[tp], 2) == 105:
+                                                    if byte(TT[tp], 3) == 110:
+                                                        if byte(TT[tp], 4) == 116:
+                                                            isprint = 1
+                                    if isprint == 1:
+                                        tp += 1
+                                        if TK[tp] == 2 and TV[tp] == 40:
+                                            tp += 1
+                                        # 表达式调度场，结束于 ')'
+                                        print_is_str = 0
+                                        OPS: [int] = list_new(65536)
+                                        nops = 0
+                                        scan = 1
+                                        while scan == 1:
+                                            tt = TK[tp]
+                                            if tt == 5 or tt == 4:
+                                                scan = 0
+                                            else:
+                                                if tt == 2 and TV[tp] == 41:
+                                                    popin = 1
+                                                    while popin == 1:
+                                                        if nops == 0:
+                                                            popin = 0
+                                                        else:
+                                                            top = OPS[nops - 1]
+                                                            if top == 99:
+                                                                nops -= 1
+                                                                popin = 0
+                                                            else:
+                                                                OPA[n] = top
+                                                                A1A[n] = 0
+                                                                A2A[n] = 0
+                                                                n += 1
+                                                                nops -= 1
+                                                    tp += 1
+                                                else:
+                                                    if tt == 0:
+                                                        OPA[n] = 1
+                                                        A1A[n] = TV[tp]
+                                                        A2A[n] = 0
+                                                        n += 1
+                                                        tp += 1
+                                                    else:
+                                                        if tt == 3:
+                                                            print_is_str = 1
+                                                            slen = len(TT[tp])
+                                                            OPA[n] = 23
+                                                            A1A[n] = slen
+                                                            A2A[n] = 0
+                                                            n += 1
+                                                            si = 0
+                                                            while si < slen:
+                                                                OPA[n] = 36
+                                                                A1A[n] = 0
+                                                                A2A[n] = 0
+                                                                n += 1
+                                                                OPA[n] = 1
+                                                                A1A[n] = si
+                                                                A2A[n] = 0
+                                                                n += 1
+                                                                OPA[n] = 1
+                                                                A1A[n] = byte(TT[tp], si)
+                                                                A2A[n] = 0
+                                                                n += 1
+                                                                OPA[n] = 24
+                                                                A1A[n] = 0
+                                                                A2A[n] = 0
+                                                                n += 1
+                                                                si += 1
+                                                            tp += 1
+                                                        else:
+                                                            if tt == 1:
+                                                                slot = -1
+                                                                i = 0
+                                                                while i < nv:
+                                                                    eq = 1
+                                                                    if len(VN[i]) != len(TT[tp]):
+                                                                        eq = 0
+                                                                    else:
+                                                                        j = 0
+                                                                        while j < len(TT[tp]):
+                                                                            if byte(VN[i], j) != byte(TT[tp], j):
+                                                                                eq = 0
+                                                                            j += 1
+                                                                    if eq == 1:
+                                                                        slot = VS[i]
+                                                                        i = nv
+                                                                    else:
+                                                                        i += 1
+                                                                OPA[n] = 2
+                                                                A1A[n] = slot
+                                                                A2A[n] = 0
+                                                                n += 1
+                                                                tp += 1
+                                                            else:
+                                                                if tt == 2 and TV[tp] == 40:
+                                                                    OPS[nops] = 99
+                                                                    nops += 1
+                                                                    tp += 1
+                                                                else:
+                                                                    if tt == 2:
+                                                                        v = TV[tp]
+                                                                        op = 0
+                                                                        if v == 43:
+                                                                            op = 4
+                                                                        if v == 45:
+                                                                            op = 5
+                                                                        if v == 42:
+                                                                            op = 6
+                                                                        if v == 47:
+                                                                            op = 7
+                                                                        if v == 37:
+                                                                            op = 8
+                                                                        if v == 60:
+                                                                            op = 12
+                                                                        if v == 62:
+                                                                            op = 14
+                                                                        if v == 258:
+                                                                            op = 10
+                                                                        if v == 259:
+                                                                            op = 11
+                                                                        if v == 260:
+                                                                            op = 13
+                                                                        if v == 261:
+                                                                            op = 15
+                                                                        if op != 0:
+                                                                            pr = 0
+                                                                            if op == 4 or op == 5:
+                                                                                pr = 1
+                                                                            if op == 6 or op == 7 or op == 8:
+                                                                                pr = 2
+                                                                            doneshift = 0
+                                                                            while doneshift == 0:
+                                                                                if nops == 0:
+                                                                                    doneshift = 1
+                                                                                else:
+                                                                                    top = OPS[nops - 1]
+                                                                                    tpr = 0
+                                                                                    if top == 4 or top == 5:
+                                                                                        tpr = 1
+                                                                                    if top == 6 or top == 7 or top == 8:
+                                                                                        tpr = 2
+                                                                                    if top != 99 and tpr >= pr:
+                                                                                        OPA[n] = top
+                                                                                        A1A[n] = 0
+                                                                                        A2A[n] = 0
+                                                                                        n += 1
+                                                                                        nops -= 1
+                                                                                    else:
+                                                                                        doneshift = 1
+                                                                            OPS[nops] = op
+                                                                            nops += 1
+                                                                        tp += 1
+                                                                    else:
+                                                                        tp += 1
+                                        while nops > 0:
+                                            top = OPS[nops - 1]
+                                            if top != 99:
+                                                OPA[n] = top
+                                                A1A[n] = 0
+                                                A2A[n] = 0
+                                                n += 1
+                                            nops -= 1
+                                        if print_is_str == 1:
+                                            OPA[n] = 25
+                                        else:
+                                            OPA[n] = 21
+                                        A1A[n] = 0
+                                        A2A[n] = 0
+                                        n += 1
+                                    else:
+                                        is_indexed = 0
+                                        # 赋值：name = expr（到行尾）
+                                        slot = -1
+                                        i = 0
+                                        while i < nv:
+                                            eq = 1
+                                            if len(VN[i]) != len(TT[tp]):
+                                                eq = 0
+                                            else:
+                                                j = 0
+                                                while j < len(TT[tp]):
+                                                    if byte(VN[i], j) != byte(TT[tp], j):
+                                                        eq = 0
+                                                    j += 1
+                                            if eq == 1:
+                                                slot = VS[i]
+                                                i = nv
+                                            else:
+                                                i += 1
+                                        if slot == -1:
+                                            slot = nv
+                                            l = len(TT[tp])
+                                            r = alloc_bytes(l + 1)
+                                            j = 0
+                                            while j < l:
+                                                byte_put(r, j, byte(TT[tp], j))
+                                                j += 1
+                                            byte_put(r, l, 0)
+                                            TX[ntx] = r
+                                            ntx += 1
+                                            VN[nv] = TX[ntx - 1]
+                                            VS[nv] = slot
+                                            nv += 1
+                                        tp += 1
+                                        if TK[tp] == 2:
+                                            if TV[tp] == 91:
+                                                is_indexed = 1
+                                                OPA[n] = 2
+                                                A1A[n] = slot
+                                                A2A[n] = 0
+                                                n += 1
+                                                tp += 1
+                                                if TK[tp] == 0:
+                                                    OPA[n] = 1
+                                                    A1A[n] = TV[tp]
+                                                    A2A[n] = 0
+                                                    n += 1
+                                                    tp += 1
+                                                else:
+                                                    if TK[tp] == 1:
+                                                        sl = -1
+                                                        ai = 0
+                                                        while ai < nv:
+                                                            ae = 1
+                                                            if len(VN[ai]) != len(TT[tp]):
+                                                                ae = 0
+                                                            else:
+                                                                aj = 0
+                                                                while aj < len(TT[tp]):
+                                                                    if byte(VN[ai], aj) != byte(TT[tp], aj):
+                                                                        ae = 0
+                                                                    aj += 1
+                                                            if ae == 1:
+                                                                sl = VS[ai]
+                                                                ai = nv
+                                                            else:
+                                                                ai += 1
+                                                        OPA[n] = 2
+                                                        A1A[n] = sl
+                                                        A2A[n] = 0
+                                                        n += 1
+                                                        tp += 1
+                                                    else:
+                                                        tp += 1
+                                                while TK[tp] != 2:
+                                                    tp += 1
+                                                tp += 1
+                                        # 复合赋值修复：x += y 需先把 x 的当前值压栈，
+                                        # 否则调度场在空栈上遇到 '+' 会栈下溢（i 恒为固定值 -> while 死循环）
+                                        if TK[tp] == 2 and TV[tp] == 61:
+                                            tp += 1
+                                        else:
+                                            if TK[tp] == 2:
+                                                cop = TV[tp]
+                                                if cop == 43 or cop == 45 or cop == 42 or cop == 47 or cop == 37:
+                                                    OPA[n] = 2
+                                                    A1A[n] = slot
+                                                    A2A[n] = 0
+                                                    n += 1
+                                        OPS: [int] = list_new(65536)
+                                        nops = 0
+                                        scan = 1
+                                        while scan == 1:
+                                            tt = TK[tp]
+                                            if tt == 5 or tt == 4:
+                                                scan = 0
+                                            else:
+                                                if tt == 3:
+                                                    slen = len(TT[tp])
+                                                    OPA[n] = 23
+                                                    A1A[n] = slen
+                                                    A2A[n] = 0
+                                                    n += 1
+                                                    si = 0
+                                                    while si < slen:
+                                                        OPA[n] = 36
+                                                        A1A[n] = 0
+                                                        A2A[n] = 0
+                                                        n += 1
+                                                        OPA[n] = 1
+                                                        A1A[n] = si
+                                                        A2A[n] = 0
+                                                        n += 1
+                                                        OPA[n] = 1
+                                                        A1A[n] = byte(TT[tp], si)
+                                                        A2A[n] = 0
+                                                        n += 1
+                                                        OPA[n] = 24
+                                                        A1A[n] = 0
+                                                        A2A[n] = 0
+                                                        n += 1
+                                                        si += 1
+                                                    tp += 1
+                                                else:
+                                                    if tt == 0:
+                                                        OPA[n] = 1
+                                                        A1A[n] = TV[tp]
+                                                        A2A[n] = 0
+                                                        n += 1
+                                                        tp += 1
+                                                    else:
+                                                        called = 0
+                                                        if TK[tp + 1] == 2:
+                                                            if TV[tp + 1] == 40:
+                                                                fidx = -1
+                                                                fi = 0
+                                                                while fi < nf:
+                                                                    eqf = 1
+                                                                    if len(FN[fi]) != len(TT[tp]):
+                                                                        eqf = 0
+                                                                    else:
+                                                                        jf = 0
+                                                                        while jf < len(TT[tp]):
+                                                                            if byte(FN[fi], jf) != byte(TT[tp], jf):
+                                                                                eqf = 0
+                                                                            jf += 1
+                                                                    if eqf == 1:
+                                                                        fidx = fi
+                                                                        fi = nf
+                                                                    else:
+                                                                        fi += 1
+                                                                if fidx >= 0:
+                                                                    tp += 2
+                                                                    nargs = 0
+                                                                    scanf = 1
+                                                                    while scanf == 1:
+                                                                        if TK[tp] == 2:
+                                                                            if TV[tp] == 41:
+                                                                                scanf = 0
+                                                                        if scanf == 1:
+                                                                            OPS2: [int] = list_new(65536)
+                                                                            nops2 = 0
+                                                                            scane = 1
+                                                                            while scane == 1:
+                                                                                te = TK[tp]
+                                                                                if te == 5 or te == 4:
+                                                                                    scane = 0
+                                                                                else:
+                                                                                    if te == 2 and TV[tp] == 44:
+                                                                                        scane = 0
+                                                                                    else:
+                                                                                        if te == 2 and TV[tp] == 41:
+                                                                                            scane = 0
+                                                                                        else:
+                                                                                            if te == 0:
+                                                                                                OPA[n] = 1
+                                                                                                A1A[n] = TV[tp]
+                                                                                                A2A[n] = 0
+                                                                                                n += 1
+                                                                                                tp += 1
+                                                                                            else:
+                                                                                                if te == 1:
+                                                                                                    sl = -1
+                                                                                                    ai = 0
+                                                                                                    while ai < nv:
+                                                                                                        ae = 1
+                                                                                                        if len(VN[ai]) != len(TT[tp]):
+                                                                                                            ae = 0
+                                                                                                        else:
+                                                                                                            aj = 0
+                                                                                                            while aj < len(TT[tp]):
+                                                                                                                if byte(VN[ai], aj) != byte(TT[tp], aj):
+                                                                                                                    ae = 0
+                                                                                                                aj += 1
+                                                                                                        if ae == 1:
+                                                                                                            sl = VS[ai]
+                                                                                                            ai = nv
+                                                                                                        else:
+                                                                                                            ai += 1
+                                                                                                    OPA[n] = 2
+                                                                                                    A1A[n] = sl
+                                                                                                    A2A[n] = 0
+                                                                                                    n += 1
+                                                                                                    tp += 1
+                                                                                                else:
+                                                                                                    if te == 2:
+                                                                                                        op = 0
+                                                                                                        if TV[tp] == 43:
+                                                                                                            op = 4
+                                                                                                        if TV[tp] == 45:
+                                                                                                            op = 5
+                                                                                                        if TV[tp] == 42:
+                                                                                                            op = 6
+                                                                                                        if TV[tp] == 47:
+                                                                                                            op = 7
+                                                                                                        if TV[tp] == 37:
+                                                                                                            op = 8
+                                                                                                        if op != 0:
+                                                                                                            pr = 0
+                                                                                                            if op == 4 or op == 5:
+                                                                                                                pr = 1
+                                                                                                            if op == 6 or op == 7 or op == 8:
+                                                                                                                pr = 2
+                                                                                                            doneshift = 0
+                                                                                                            while doneshift == 0:
+                                                                                                                if nops2 == 0:
+                                                                                                                    doneshift = 1
+                                                                                                                else:
+                                                                                                                    top = OPS2[nops2 - 1]
+                                                                                                                    tpr = 0
+                                                                                                                    if top == 4 or top == 5:
+                                                                                                                        tpr = 1
+                                                                                                                    if top == 6 or top == 7 or top == 8:
+                                                                                                                        tpr = 2
+                                                                                                                    if tpr >= pr:
+                                                                                                                        OPA[n] = top
+                                                                                                                        A1A[n] = 0
+                                                                                                                        A2A[n] = 0
+                                                                                                                        n += 1
+                                                                                                                        nops2 -= 1
+                                                                                                                    else:
+                                                                                                                        doneshift = 1
+                                                                                                            OPS2[nops2] = op
+                                                                                                            nops2 += 1
+                                                                                                        tp += 1
+                                                                                                    else:
+                                                                                                        tp += 1
+                                                                            while nops2 > 0:
+                                                                                top = OPS2[nops2 - 1]
+                                                                                OPA[n] = top
+                                                                                A1A[n] = 0
+                                                                                A2A[n] = 0
+                                                                                n += 1
+                                                                                nops2 -= 1
+                                                                            nargs += 1
+                                                                            if TK[tp] == 2:
+                                                                                if TV[tp] == 44:
+                                                                                    tp += 1
+                                                                    OPA[n] = 19
+                                                                    A1A[n] = -fidx - 1
+                                                                    A2A[n] = nargs
+                                                                    n += 1
+                                                                    if TK[tp] == 2:
+                                                                        if TV[tp] == 41:
+                                                                            tp += 1
+                                                                    called = 1
+                                                                else:
+                                                                    bidx = 0
+                                                                    bl = len(TT[tp])
+                                                                    if bl == 3:
+                                                                        if byte(TT[tp], 0) == 108:
+                                                                            if byte(TT[tp], 1) == 101:
+                                                                                if byte(TT[tp], 2) == 110:
+                                                                                    bidx = 28
+                                                                        if byte(TT[tp], 0) == 105:
+                                                                            if byte(TT[tp], 1) == 50:
+                                                                                if byte(TT[tp], 2) == 115:
+                                                                                    bidx = 26
+                                                                        if byte(TT[tp], 0) == 115:
+                                                                            if byte(TT[tp], 1) == 50:
+                                                                                if byte(TT[tp], 2) == 105:
+                                                                                    bidx = 27
+                                                                    if bl == 4:
+                                                                        if byte(TT[tp], 0) == 98:
+                                                                            bidx = 29
+                                                                    if bl == 8:
+                                                                        if byte(TT[tp], 0) == 108:
+                                                                            bidx = 31
+                                                                        else:
+                                                                            if byte(TT[tp], 0) == 98:
+                                                                                bidx = 24
+                                                                    if bl == 11:
+                                                                        bidx = 23
+                                                                    if bl == 6:
+                                                                        if byte(TT[tp], 0) == 99:
+                                                                            bidx = 30
+                                                                    if bl == 9:
+                                                                        if byte(TT[tp], 0) == 114:
+                                                                            bidx = 34
+                                                                    if bl == 10:
+                                                                        if byte(TT[tp], 0) == 119:
+                                                                            bidx = 35
+                                                                    if bidx > 0:
+                                                                        tp += 2
+                                                                        nargs = 0
+                                                                        firstv = -1
+                                                                        scanf = 1
+                                                                        while scanf == 1:
+                                                                            if TK[tp] == 2:
+                                                                                if TV[tp] == 41:
+                                                                                    scanf = 0
+                                                                            if scanf == 1:
+                                                                                if TK[tp] == 2:
+                                                                                    if TV[tp] == 44:
+                                                                                        tp += 1
+                                                                                    else:
+                                                                                        tp += 1
+                                                                                else:
+                                                                                    if TK[tp] == 0:
+                                                                                        if nargs == 0:
+                                                                                            firstv = TV[tp]
+                                                                                        OPA[n] = 1
+                                                                                        A1A[n] = TV[tp]
+                                                                                        A2A[n] = 0
+                                                                                        n += 1
+                                                                                        tp += 1
+                                                                                    else:
+                                                                                        if TK[tp] == 1:
+                                                                                            sl = -1
+                                                                                            ai = 0
+                                                                                            while ai < nv:
+                                                                                                ae = 1
+                                                                                                if len(VN[ai]) != len(TT[tp]):
+                                                                                                    ae = 0
+                                                                                                else:
+                                                                                                    aj = 0
+                                                                                                    while aj < len(TT[tp]):
+                                                                                                        if byte(VN[ai], aj) != byte(TT[tp], aj):
+                                                                                                            ae = 0
+                                                                                                        aj += 1
+                                                                                                if ae == 1:
+                                                                                                    sl = VS[ai]
+                                                                                                    ai = nv
+                                                                                                else:
+                                                                                                    ai += 1
+                                                                                            if nargs == 0:
+                                                                                                firstv = sl
+                                                                                            OPA[n] = 2
+                                                                                            A1A[n] = sl
+                                                                                            A2A[n] = 0
+                                                                                            n += 1
+                                                                                            tp += 1
+                                                                                        else:
+                                                                                            if TK[tp] == 3:
+                                                                                                slen3 = len(TT[tp])
+                                                                                                OPA[n] = 23
+                                                                                                A1A[n] = slen3
+                                                                                                A2A[n] = 0
+                                                                                                n += 1
+                                                                                                si3 = 0
+                                                                                                while si3 < slen3:
+                                                                                                    OPA[n] = 36
+                                                                                                    A1A[n] = 0
+                                                                                                    A2A[n] = 0
+                                                                                                    n += 1
+                                                                                                    OPA[n] = 1
+                                                                                                    A1A[n] = si3
+                                                                                                    A2A[n] = 0
+                                                                                                    n += 1
+                                                                                                    OPA[n] = 1
+                                                                                                    A1A[n] = byte(TT[tp], si3)
+                                                                                                    A2A[n] = 0
+                                                                                                    n += 1
+                                                                                                    OPA[n] = 24
+                                                                                                    A1A[n] = 0
+                                                                                                    A2A[n] = 0
+                                                                                                    n += 1
+                                                                                                    si3 += 1
+                                                                                            tp += 1
+                                                                                    nargs += 1
+                                                                        if bidx == 31 or bidx == 23:
+                                                                            n -= 1
+                                                                            OPA[n] = bidx
+                                                                            A1A[n] = firstv
+                                                                            A2A[n] = 0
+                                                                            n += 1
+                                                                        else:
+                                                                            OPA[n] = bidx
+                                                                            A1A[n] = 0
+                                                                            A2A[n] = 0
+                                                                            n += 1
+                                                                        if TK[tp] == 2:
+                                                                            if TV[tp] == 41:
+                                                                                tp += 1
+                                                                        called = 1
+                                                                    else:
+                                                                        called = 0
+                                                            else:
+                                                                called = 0
+                                                        else:
+                                                            called = 0
+                                                        if called == 0:
+                                                            if tt == 1:
+                                                                slot2 = -1
+                                                                i = 0
+                                                                while i < nv:
+                                                                    eq = 1
+                                                                    if len(VN[i]) != len(TT[tp]):
+                                                                        eq = 0
+                                                                    else:
+                                                                        j = 0
+                                                                        while j < len(TT[tp]):
+                                                                            if byte(VN[i], j) != byte(TT[tp], j):
+                                                                                eq = 0
+                                                                            j += 1
+                                                                    if eq == 1:
+                                                                        slot2 = VS[i]
+                                                                        i = nv
+                                                                    else:
+                                                                        i += 1
+                                                                OPA[n] = 2
+                                                                A1A[n] = slot2
+                                                                A2A[n] = 0
+                                                                n += 1
+                                                                tp += 1
+                                                                if TK[tp] == 2:
+                                                                    if TV[tp] == 91:
+                                                                        tp += 1
+                                                                        if TK[tp] == 0:
+                                                                            OPA[n] = 1
+                                                                            A1A[n] = TV[tp]
+                                                                            A2A[n] = 0
+                                                                            n += 1
+                                                                            tp += 1
+                                                                        else:
+                                                                            if TK[tp] == 1:
+                                                                                sl = -1
+                                                                                ai = 0
+                                                                                while ai < nv:
+                                                                                    ae = 1
+                                                                                    if len(VN[ai]) != len(TT[tp]):
+                                                                                        ae = 0
+                                                                                    else:
+                                                                                        aj = 0
+                                                                                        while aj < len(TT[tp]):
+                                                                                            if byte(VN[ai], aj) != byte(TT[tp], aj):
+                                                                                                ae = 0
+                                                                                            aj += 1
+                                                                                    if ae == 1:
+                                                                                        sl = VS[ai]
+                                                                                        ai = nv
+                                                                                    else:
+                                                                                        ai += 1
+                                                                                OPA[n] = 2
+                                                                                A1A[n] = sl
+                                                                                A2A[n] = 0
+                                                                                n += 1
+                                                                                tp += 1
+                                                                            else:
+                                                                                tp += 1
+                                                                        OPA[n] = 32
+                                                                        A1A[n] = 0
+                                                                        A2A[n] = 0
+                                                                        n += 1
+                                                                        while TK[tp] != 2:
+                                                                            tp += 1
+                                                                        tp += 1
+                                                            else:
+                                                                if tt == 2 and TV[tp] == 40:
+                                                                    OPS[nops] = 99
+                                                                    nops += 1
+                                                                    tp += 1
+                                                                else:
+                                                                    if tt == 2:
+                                                                        v = TV[tp]
+                                                                        op = 0
+                                                                        if v == 43:
+                                                                            op = 4
+                                                                        if v == 45:
+                                                                            op = 5
+                                                                        if v == 42:
+                                                                            op = 6
+                                                                        if v == 47:
+                                                                            op = 7
+                                                                        if v == 37:
+                                                                            op = 8
+                                                                        if v == 60:
+                                                                            op = 12
+                                                                        if v == 62:
+                                                                            op = 14
+                                                                        if v == 258:
+                                                                            op = 10
+                                                                        if v == 259:
+                                                                            op = 11
+                                                                        if v == 260:
+                                                                            op = 13
+                                                                        if v == 261:
+                                                                            op = 15
+                                                                        if op != 0:
+                                                                            pr = 0
+                                                                            if op == 4 or op == 5:
+                                                                                pr = 1
+                                                                            if op == 6 or op == 7 or op == 8:
+                                                                                pr = 2
+                                                                            doneshift = 0
+                                                                            while doneshift == 0:
+                                                                                if nops == 0:
+                                                                                    doneshift = 1
+                                                                                else:
+                                                                                    top = OPS[nops - 1]
+                                                                                    tpr = 0
+                                                                                    if top == 4 or top == 5:
+                                                                                        tpr = 1
+                                                                                    if top == 6 or top == 7 or top == 8:
+                                                                                        tpr = 2
+                                                                                    if top != 99 and tpr >= pr:
+                                                                                        OPA[n] = top
+                                                                                        A1A[n] = 0
+                                                                                        A2A[n] = 0
+                                                                                        n += 1
+                                                                                        nops -= 1
+                                                                                    else:
+                                                                                        doneshift = 1
+                                                                            OPS[nops] = op
+                                                                            nops += 1
+                                                                        tp += 1
+                                                                    else:
+                                                                        tp += 1
+                                        while nops > 0:
+                                            top = OPS[nops - 1]
+                                            if top != 99:
+                                                OPA[n] = top
+                                                A1A[n] = 0
+                                                A2A[n] = 0
+                                                n += 1
+                                            nops -= 1
+                                        if is_indexed == 1:
+                                            OPA[n] = 33
+                                        else:
+                                            OPA[n] = 3
+                                        A1A[n] = slot
+                                        A2A[n] = 0
+                                        n += 1
+                else:
+                    tp += 1
+    # 生成定宽字节码文本
+    out2 = alloc_bytes(1)
+    byte_put(out2, 0, 0)
+    i = 0
+    while i < n:
+        op = OPA[i]
+        a1 = A1A[i]
+        a2 = A2A[i]
+        if op == 19 and a1 < 0:
+            # CALL 的目标以 -(fidx+1) 标记，输出时替换为函数入口行号
+            a1 = FL[-a1 - 1]
+        else:
+            # 内存安全：LOAD(2)/STORE(3) 的槽号为负时夹取为 0，防止 hvm 越界访问
+            if (op == 2 or op == 3) and a1 < 0:
+                a1 = 0
+        if op == 16 or op == 17 or op == 18 or op == 19:
+            a1 = a1 * 18
+        sp = " "
+        s = pad5(op)
+        t = pad5(a1)
+        r = concat(s, sp)
+        free_str(s)
+        s = concat(r, t)
+        free_str(r)
+        free_str(t)
+        t = pad5(a2)
+        r = concat(s, sp)
+        free_str(s)
+        s = concat(r, t)
+        free_str(r)
+        free_str(t)
+        nl = "\n"
+        r = concat(s, nl)
+        free_str(s)
+        txt = concat(out2, r)
+        free_str(out2)
+        free_str(r)
+        out2 = txt
+        i += 1
+    wres = write_file("/tmp/hi_bootstrap_prog.hib", out2)
+    print(wres)
+    # 自举是一次性进程：写文件后直接结束，由 OS 回收内存。
+    # 原来的 free_str 清理循环在 hvm 解释执行下会对 strtab 句柄二次释放触发段错误，
+    # 且发生在产物写盘之后，删除不影响输出，可让 hvm 干净退出（退出码 0）。

@@ -1,0 +1,16 @@
+# 标准库示例：用 use 导入 .hi 编写的库
+use "math"
+use "list"
+
+def main():
+    print(abs(-7))
+    print(pow(2, 10))
+    print(factorial(5))
+    print(gcd(12, 18))
+    print(clamp(15, 0, 10))
+    xs = [3, 1, 4, 1, 5]
+    print(sum(clone(xs)))
+    print(max_list(clone(xs)))
+    print(min_list(clone(xs)))
+    print(contains(clone(xs), 4))
+    print(count(clone(xs), 1))

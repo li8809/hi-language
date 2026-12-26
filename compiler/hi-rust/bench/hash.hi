@@ -1,0 +1,28 @@
+# 负载2：哈希表。开放寻址 + 线性探测（Hi 无原生 dict，用两个 [int] 数组模拟）。
+# 插入 n 个唯一 key，再逐个查询求和校验。两边算法完全一致。
+
+def main():
+    n = 2000000
+    cap = 4194304
+    mask = cap - 1
+    keys: [int] = list_new(cap)
+    vals: [int] = list_new(cap)
+    i = 0
+    while i < n:
+        k = i * 7 + 1
+        h = (k * 2654435761) & mask
+        while keys[h] != 0:
+            h = (h + 1) & mask
+        keys[h] = k
+        vals[h] = k * 3
+        i += 1
+    s = 0
+    i = 0
+    while i < n:
+        k = i * 7 + 1
+        h = (k * 2654435761) & mask
+        while keys[h] != k:
+            h = (h + 1) & mask
+        s += vals[h]
+        i += 1
+    print(s)

@@ -1,0 +1,12 @@
+# 负载1：字符串拼接。反复 concat 构建长串（malloc + strlen + memcpy 密集）。
+def main():
+    n = 40000
+    s = concat("", "a")
+    i = 0
+    while i < n:
+        t = concat(s, "abcdefghij")
+        free_str(s)
+        s = t
+        i += 1
+    print(len(s))
+    free_str(s)

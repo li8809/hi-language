@@ -1,0 +1,618 @@
+# hvm.hi —— 用 Hi 语言编写的栈式字节码虚拟机（完整指令集 v2）
+# 约束：仅使用 HiCore 子集（int/str/[int]/[str]/struct、if/while、函数、位运算、内置原语）
+# 不使用 break/continue/float/for。字节码为文本格式：每行 "opcode a1 a2"。
+#
+# 值表示：栈 stack 统一存 64 位 int。
+#   整数 = 值本身；字符串 = strtab 索引（句柄）；列表 = heap 中的段起始索引（句柄）。
+# 字符串表 strtab: [str]，句柄为索引；整数堆 heap: [int] 供 NEWLIST/LGET/LSET 使用。
+
+def main():
+    code = read_file("/tmp/hi_bootstrap_prog.hib")
+    ncode = len(code)
+
+    # 栈容量放大到 262144：hic 自举编译时调度场/参数解析的栈深会超过原来的 8192，
+    # 而无上溢保护会导致越界写（valgrind 定位到 65536 字节块越界 = 原 stack），故扩容根治。
+    stack: [int] = list_new(262144)
+    sp = 0
+    locals: [int] = list_new(262144)
+    base = 0
+    frames: [int] = list_new(16384)
+    fsp = 0
+
+    # 字符串表与整数堆
+    strtab: [str] = list_new(200000)
+    snext = 0
+    heap: [int] = list_new(8000000)
+    hnext = 0
+
+
+    # ---- 一次性预解析：定宽文本 -> 整数数组 ----
+    OP: [int] = list_new(65536)
+    AA: [int] = list_new(65536)
+    AB: [int] = list_new(65536)
+    nins = 0
+    pos = 0
+    while pos < ncode:
+        # ---- 解析一行：三个整数 token ----
+        opcode = 0
+        scan = 1
+        while scan == 1:
+            if pos >= ncode:
+                scan = 0
+            else:
+                c = byte(code, pos)
+                if c == 32:
+                    pos += 1
+                else:
+                    if c == 10:
+                        pos += 1
+                    else:
+                        if c == 13:
+                            pos += 1
+                        else:
+                            scan = 0
+        scan = 1
+        while scan == 1:
+            if pos >= ncode:
+                scan = 0
+            else:
+                c = byte(code, pos)
+                if c >= 48:
+                    if c <= 57:
+                        opcode = opcode * 10 + c - 48
+                        pos += 1
+                    else:
+                        scan = 0
+                else:
+                    scan = 0
+
+        a1 = 0
+        if pos < ncode:
+            if byte(code, pos) != 10:
+                scan = 1
+                while scan == 1:
+                    if pos >= ncode:
+                        scan = 0
+                    else:
+                        c = byte(code, pos)
+                        if c == 32:
+                            pos += 1
+                        else:
+                            scan = 0
+                scan = 1
+                while scan == 1:
+                    if pos >= ncode:
+                        scan = 0
+                    else:
+                        c = byte(code, pos)
+                        if c >= 48:
+                            if c <= 57:
+                                a1 = a1 * 10 + c - 48
+                                pos += 1
+                            else:
+                                scan = 0
+                        else:
+                            scan = 0
+
+        a2 = 0
+        if pos < ncode:
+            if byte(code, pos) != 10:
+                scan = 1
+                while scan == 1:
+                    if pos >= ncode:
+                        scan = 0
+                    else:
+                        c = byte(code, pos)
+                        if c == 32:
+                            pos += 1
+                        else:
+                            scan = 0
+                scan = 1
+                while scan == 1:
+                    if pos >= ncode:
+                        scan = 0
+                    else:
+                        c = byte(code, pos)
+                        if c >= 48:
+                            if c <= 57:
+                                a2 = a2 * 10 + c - 48
+                                pos += 1
+                            else:
+                                scan = 0
+                        else:
+                            scan = 0
+
+        # 跳到本行行尾
+        scan = 1
+        while scan == 1:
+            if pos >= ncode:
+                scan = 0
+            else:
+                c = byte(code, pos)
+                if c == 10:
+                    scan = 0
+                else:
+                    pos += 1
+        OP[nins] = opcode
+        AA[nins] = a1
+        AB[nins] = a2
+        nins += 1
+
+    # 入口定位：跳到第一条 CALL(19)；找到后 ip 停在该指令索引
+    ip = 0
+    finding = 1
+    while finding == 1:
+        if ip >= nins:
+            finding = 0
+        else:
+            if OP[ip] == 19:
+                finding = 0
+            else:
+                ip += 1
+
+    while ip < nins:
+        opcode = OP[ip]
+        a1 = AA[ip]
+        a2 = AB[ip]
+        ip += 1
+
+        # 防御性加固：控制流跑飞导致栈溢出时安全停机，避免越界段错误。
+        # 正常程序栈深远低于此；仅当 CALL/RET 失配造成无限压栈时触发。
+        if sp > 262142:
+            ip = nins
+        if base > 262080:
+            ip = nins
+
+        # ---- 执行：扁平分派 ----
+        handled = 0
+        if handled == 0:
+            if opcode == 1:
+                stack[sp] = a1
+                sp += 1
+                handled = 1
+        if handled == 0:
+            if opcode == 2:
+                # 内存安全加固：把 locals 索引夹取到 [0,262143]，防止坏 slot 越界
+                li = base + a1
+                if li < 0:
+                    li = 0
+                if li > 262143:
+                    li = 262143
+                stack[sp] = locals[li]
+                sp += 1
+                handled = 1
+        if handled == 0:
+            if opcode == 3:
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                # 内存安全加固：同上，防止 STORE 越界
+                li = base + a1
+                if li < 0:
+                    li = 0
+                if li > 262143:
+                    li = 262143
+                locals[li] = stack[sp]
+                handled = 1
+        if handled == 0:
+            if opcode == 4:
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                b = stack[sp]
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                a = stack[sp]
+                stack[sp] = a + b
+                sp += 1
+                handled = 1
+        if handled == 0:
+            if opcode == 5:
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                b = stack[sp]
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                a = stack[sp]
+                stack[sp] = a - b
+                sp += 1
+                handled = 1
+        if handled == 0:
+            if opcode == 6:
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                b = stack[sp]
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                a = stack[sp]
+                stack[sp] = a * b
+                sp += 1
+                handled = 1
+        if handled == 0:
+            if opcode == 7:
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                b = stack[sp]
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                a = stack[sp]
+                stack[sp] = a / b
+                sp += 1
+                handled = 1
+        if handled == 0:
+            if opcode == 8:
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                b = stack[sp]
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                a = stack[sp]
+                stack[sp] = a % b
+                sp += 1
+                handled = 1
+        if handled == 0:
+            if opcode == 9:
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                stack[sp] = -stack[sp]
+                sp += 1
+                handled = 1
+        if handled == 0:
+            if opcode == 10:
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                b = stack[sp]
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                a = stack[sp]
+                if a == b:
+                    stack[sp] = 1
+                else:
+                    stack[sp] = 0
+                sp += 1
+                handled = 1
+        if handled == 0:
+            if opcode == 11:
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                b = stack[sp]
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                a = stack[sp]
+                if a != b:
+                    stack[sp] = 1
+                else:
+                    stack[sp] = 0
+                sp += 1
+                handled = 1
+        if handled == 0:
+            if opcode == 12:
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                b = stack[sp]
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                a = stack[sp]
+                if a < b:
+                    stack[sp] = 1
+                else:
+                    stack[sp] = 0
+                sp += 1
+                handled = 1
+        if handled == 0:
+            if opcode == 13:
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                b = stack[sp]
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                a = stack[sp]
+                if a <= b:
+                    stack[sp] = 1
+                else:
+                    stack[sp] = 0
+                sp += 1
+                handled = 1
+        if handled == 0:
+            if opcode == 14:
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                b = stack[sp]
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                a = stack[sp]
+                if a > b:
+                    stack[sp] = 1
+                else:
+                    stack[sp] = 0
+                sp += 1
+                handled = 1
+        if handled == 0:
+            if opcode == 15:
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                b = stack[sp]
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                a = stack[sp]
+                if a >= b:
+                    stack[sp] = 1
+                else:
+                    stack[sp] = 0
+                sp += 1
+                handled = 1
+        if handled == 0:
+            if opcode == 16:
+                ip = a1 / 18
+                handled = 1
+        if handled == 0:
+            if opcode == 17:
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                if stack[sp] == 0:
+                    ip = a1 / 18
+                handled = 1
+        if handled == 0:
+            if opcode == 18:
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                if stack[sp] != 0:
+                    ip = a1 / 18
+                handled = 1
+        if handled == 0:
+            if opcode == 19:
+                frames[fsp] = ip
+                frames[fsp + 1] = base
+                fsp += 2
+                i = a2 - 1
+                while i >= 0:
+                    sp -= 1
+                    if sp < 0:
+                        sp = 0
+                    locals[base + 64 + i] = stack[sp]
+                    i -= 1
+                base = base + 64
+                ip = a1 / 18
+                handled = 1
+        if handled == 0:
+            if opcode == 20:
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                v = stack[sp]
+                base = base - 64
+                fsp -= 2
+                ip = frames[fsp]
+                stack[sp] = v
+                sp += 1
+                handled = 1
+        if handled == 0:
+            if opcode == 21:
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                print(stack[sp])
+                handled = 1
+        if handled == 0:
+            if opcode == 22:
+                ip = nins
+                handled = 1
+        # ---- 字符串 / 列表 / 文件 opcode ----
+        if handled == 0:
+            if opcode == 23:
+                # ALLOCS n：分配 n+1 字节字符串缓冲（末字节置 0），句柄压栈
+                buf = alloc_bytes(a1 + 1)
+                byte_put(buf, a1, 0)
+                strtab[snext] = buf
+                stack[sp] = snext
+                sp += 1
+                snext += 1
+                handled = 1
+        if handled == 0:
+            if opcode == 24:
+                # SBYTEPUT（栈式）：弹 v、弹 i、弹 h，写 strtab[h] 第 i 字节 = v
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                v = stack[sp]
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                i = stack[sp]
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                h = stack[sp]
+                s = strtab[h]
+                byte_put(s, i, v)
+                handled = 1
+        if handled == 0:
+            if opcode == 25:
+                # PRINTS：弹句柄，打印字符串
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                h = stack[sp]
+                s = strtab[h]
+                print(s)
+                handled = 1
+        if handled == 0:
+            if opcode == 26:
+                # I2S：弹整数，转字符串句柄压栈
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                v = stack[sp]
+                s = i2s(v)
+                strtab[snext] = s
+                stack[sp] = snext
+                sp += 1
+                snext += 1
+                handled = 1
+        if handled == 0:
+            if opcode == 27:
+                # S2I：弹句柄，转整数压栈
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                h = stack[sp]
+                s = strtab[h]
+                stack[sp] = s2i(s)
+                sp += 1
+                handled = 1
+        if handled == 0:
+            if opcode == 28:
+                # SLEN（栈式）：弹句柄，压字符串长度
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                h = stack[sp]
+                s = strtab[h]
+                stack[sp] = len(s)
+                sp += 1
+                handled = 1
+        if handled == 0:
+            if opcode == 29:
+                # SBYTE（栈式）：弹 i、弹句柄，压第 i 字节值
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                i = stack[sp]
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                h = stack[sp]
+                s = strtab[h]
+                stack[sp] = byte(s, i)
+                sp += 1
+                handled = 1
+        if handled == 0:
+            if opcode == 30:
+                # CONCAT（栈式）：弹句柄b、弹句柄a，压拼接后新句柄
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                hb = stack[sp]
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                ha = stack[sp]
+                sa = strtab[ha]
+                sbx = strtab[hb]
+                s = concat(sa, sbx)
+                strtab[snext] = s
+                stack[sp] = snext
+                sp += 1
+                snext += 1
+                handled = 1
+        if handled == 0:
+            if opcode == 31:
+                # NEWLIST n：在 heap 分配 n 个清零元素，句柄（起始索引）压栈
+                h = hnext
+                i = 0
+                while i < a1:
+                    heap[hnext] = 0
+                    hnext += 1
+                    i += 1
+                stack[sp] = h
+                sp += 1
+                handled = 1
+        if handled == 0:
+            if opcode == 32:
+                # LGET：弹 i，弹 h，压 heap[h+i]
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                i = stack[sp]
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                h = stack[sp]
+                stack[sp] = heap[h + i]
+                sp += 1
+                handled = 1
+        if handled == 0:
+            if opcode == 33:
+                # LSET：弹 v，弹 i，弹 h，heap[h+i] = v
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                v = stack[sp]
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                i = stack[sp]
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                h = stack[sp]
+                heap[h + i] = v
+                handled = 1
+        if handled == 0:
+            if opcode == 34:
+                # READFILE：弹路径句柄，压内容句柄
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                hp = stack[sp]
+                p = strtab[hp]
+                s = read_file(p)
+                strtab[snext] = s
+                stack[sp] = snext
+                sp += 1
+                snext += 1
+                handled = 1
+        if handled == 0:
+            if opcode == 35:
+                # WRITEFILE：弹内容句柄，弹路径句柄，压字节数
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                hc = stack[sp]
+                sp -= 1
+                if sp < 0:
+                    sp = 0
+                hp = stack[sp]
+                c = strtab[hc]
+                p = strtab[hp]
+                stack[sp] = write_file(p, c)
+                sp += 1
+                handled = 1
+        if handled == 0:
+            if opcode == 36:
+                # DUP：复制栈顶
+                stack[sp] = stack[sp - 1]
+                sp += 1
+                handled = 1
+
+    # 停机后统一释放字符串表中的动态分配
+    i = 0
+    while i < snext:
+        s = strtab[i]
+        free_str(s)
+        i += 1
+    free_str(code)

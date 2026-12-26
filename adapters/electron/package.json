@@ -1,0 +1,15 @@
+{
+  "name": "hi-studio-electron",
+  "version": "0.1.6",
+  "description": "Hi 语言桌面宿主（Electron 适配器）",
+  "main": "main.js",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "start": "electron .",
+    "test": "node test_host.js"
+  },
+  "devDependencies": {
+    "electron": "^38.0.0"
+  }
+}

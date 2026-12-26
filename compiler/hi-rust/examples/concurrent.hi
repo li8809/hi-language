@@ -1,0 +1,52 @@
+# concurrent.hi —— Hi 语言真并发演示（pthread 多核并行）
+#
+# 关键点：
+#   spawn f(args)  —— 在新 OS 线程中执行函数 f，立即返回一个任务句柄
+#   join(handle)   —— 等待对应线程结束，取回其返回值
+# 线程由 libc pthread 创建，是真正的多核并行（非协程 / green thread）。
+#
+# 约束（内存安全设计）：跨线程按值传递的参数与返回值只能是纯标量 int/float/bool。
+#   字符串/列表/结构体含有所有权与 malloc 缓冲，禁止跨线程传引用（避免悬垂指针）。
+
+# 计算密集型任务：模拟并行工作量
+def workload(seed: int) -> int:
+    acc = 0
+    i = 0
+    while i < 200000:
+        acc = acc + (seed + i) % 101
+        i += 1
+    return acc
+
+# float 参数示例
+def scale(x: float, k: float) -> float:
+    return x * k
+
+# 并行求一段区间的累加（分治思想：把大任务切成独立小块并行）
+def range_sum(lo: int, hi: int) -> int:
+    s = 0
+    i = lo
+    while i < hi:
+        s = s + i
+        i += 1
+    return s
+
+def main():
+    # ---- 1. 基本 spawn / join ----
+    h1 = spawn workload(1)
+    h2 = spawn workload(2)
+    r1 = join(h1)
+    r2 = join(h2)
+    print(r1)
+    print(r2)
+
+    # ---- 2. 标量类型 float ----
+    hf = spawn scale(2.5, 4.0)
+    print(join(hf))
+
+    # ---- 3. 分治并行求和：4 个线程各算 1/4，主线程汇总 ----
+    a = spawn range_sum(0, 250000)
+    b = spawn range_sum(250000, 500000)
+    c = spawn range_sum(500000, 750000)
+    d = spawn range_sum(750000, 1000000)
+    total = join(a) + join(b) + join(c) + join(d)
+    print(total)

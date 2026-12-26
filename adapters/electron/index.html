@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Hi Studio</title>
+<style>
+  :root { --fg:#1f2328; --muted:#656d76; --line:#d8dee4; --bg:#fff; --accent:#0b6bcb; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.6 "Microsoft YaHei",-apple-system,Segoe UI,sans-serif; color:var(--fg); background:var(--bg); }
+  header { display:flex; align-items:center; gap:12px; padding:10px 16px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:15px; margin:0; font-weight:600; }
+  header .ver { color:var(--muted); font-size:12px; margin-left:auto; }
+  main { display:grid; grid-template-columns:1fr 1fr; height:calc(100vh - 49px); }
+  .pane { display:flex; flex-direction:column; min-width:0; }
+  .pane + .pane { border-left:1px solid var(--line); }
+  .bar { display:flex; gap:8px; padding:8px 12px; border-bottom:1px solid var(--line); }
+  button { font:inherit; padding:4px 14px; border:1px solid var(--line); background:#f6f8fa; border-radius:6px; cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button:disabled { opacity:.5; cursor:default; }
+  textarea, pre { flex:1; margin:0; padding:12px; border:0; outline:none; font:13px/1.65 Consolas,Menlo,monospace; overflow:auto; }
+  pre { background:#f6f8fa; white-space:pre-wrap; }
+  .err { color:#b3261e; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Hi Studio</h1>
+  <span class="ver" id="ver">检测中…</span>
+</header>
+<main>
+  <div class="pane">
+    <div class="bar">
+      <button class="primary" id="run">运行 (Ctrl+Enter)</button>
+      <button id="check">检查</button>
+      <button id="clear">清空输出</button>
+    </div>
+    <textarea id="src" spellcheck="false">use "string"
+
+def main():
+    print("hello, hi 0.1.7")
+    print(str_pad_left("7", 3, 48))
+</textarea>
+  </div>
+  <div class="pane">
+    <div class="bar"><button id="build">编译为可执行文件</button></div>
+    <pre id="out">就绪。</pre>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const out = $('out');
+
+function show(t, isErr) {
+  out.textContent = t;
+  out.className = isErr ? 'err' : '';
+}
+
+async function run() {
+  const code = $('src').value;
+  show('编译并运行中…');
+  try {
+    const r = await window.host.run(code);
+    show(((r.stdout || '') + (r.stderr || '') || '(无输出)') + (r.exitCode ? '\n[退出码 ' + r.exitCode + ']' : ''),
+         r.exitCode !== 0);
+  } catch (e) { show('宿主调用失败: ' + e.message, true); }
+}
+
+async function check() {
+  show('检查中…');
+  const r = await window.host.compile($('src').value);
+  show(r.ok ? '检查通过。' : (r.diagnostics || '检查失败'), !r.ok);
+}
+
+async function build() {
+  show('编译中…');
+  const r = await window.host.compile($('src').value);
+  show(r.ok ? '前端检查通过（产物由 host.build 生成）' : r.diagnostics, !r.ok);
+}
+
+$('run').onclick = run;
+$('check').onclick = check;
+$('clear').onclick = () => show('');
+$('build').onclick = build;
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); run(); }
+});
+
+(async () => {
+  try {
+    const v = await window.host.version();
+    $('ver').textContent = v.hi + ' · ' + v.hic;
+  } catch (e) {
+    $('ver').textContent = '版本读取失败';
+  }
+})();
+</script>
+</body>
+</html>

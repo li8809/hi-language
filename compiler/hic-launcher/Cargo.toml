@@ -1,0 +1,21 @@
+[package]
+name = "hic-launcher"
+version = "0.1.18"
+edition = "2021"
+description = "hic 启动器 —— 零运行时依赖的 Rust 实现（替代原 Python 版）"
+license = "GPL-3.0-or-later"
+
+[[bin]]
+name = "hic"
+path = "src/main.rs"
+
+# 只用 std，不引任何第三方 crate：产物是单个静态链接的本地可执行文件，
+# 目标机不需要 python / 任何运行时。
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

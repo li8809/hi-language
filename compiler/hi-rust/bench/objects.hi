@@ -1,0 +1,20 @@
+# 负载4：大对象数组遍历。struct 元素各自 malloc（Hi 的 [Point] 存指针），
+# 构造 n 个对象后遍历求 x+y 之和 —— 测堆分配与指针追逐/cache 友好性。
+
+struct Point:
+    x: int
+    y: int
+
+def main():
+    n = 2000000
+    pts: [Point] = list_new(n)
+    i = 0
+    while i < n:
+        pts[i] = Point(i, n - i)
+        i += 1
+    s = 0
+    i = 0
+    while i < n:
+        s += pts[i].x + pts[i].y
+        i += 1
+    print(s)

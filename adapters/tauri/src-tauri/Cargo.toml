@@ -1,0 +1,26 @@
+[package]
+name = "hi-studio"
+version = "0.1.7"
+description = "Hi 语言桌面宿主（Tauri 2 适配器）"
+edition = "2021"
+license = "GPL-3.0-or-later"
+rust-version = "1.77"
+
+[lib]
+name = "hi_studio_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-shell = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

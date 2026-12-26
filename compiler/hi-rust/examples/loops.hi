@@ -1,0 +1,11 @@
+# 控制流与列表：打印 1..5 的平方
+
+def main():
+    nums = [1, 2, 3, 4, 5]
+    for n in nums:
+        print(n * n)
+
+    i = 3
+    while i > 0:
+        print(i)
+        i -= 1

@@ -18,10 +18,10 @@ EXE=""
 case "$TRIPLE" in *windows*) EXE=".exe" ;; esac
 
 cp "$ROOT/bin/hi_v0.1.6" "$DEST/hi-$TRIPLE$EXE"
-cp "$ROOT/bin/hic_v0.1.18_body" "$DEST/hic-$TRIPLE$EXE"
+cp "$ROOT/bin/hic_v0.1.19_body" "$DEST/hic-$TRIPLE$EXE"
 
 echo "target triple: $TRIPLE"
 ls -l "$DEST"
 echo
-echo "注意：hic 的 name 映射到 hic_v0.1.18_body（原生本体）。Python 启动器 hic_v0.1.18"
+echo "注意：hic 的 name 映射到 hic_v0.1.19_body（原生本体）。Python 启动器 hic_v0.1.19"
 echo "依赖目标机有 python3，不适合进桌面包；桌面宿主默认只用 hi。"

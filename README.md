@@ -1,20 +1,19 @@
-# Hi 语言 · 编译器与标准库（0.1.18）
+# Hi 语言 · 编译器与标准库（0.1.19）
 
-官方的文档站：[hi.hitools.org](https://hi.hitools.org/)。  
-Hi 是一门静态编译语言：缩进语法、类型推断、简化所有权，直接生成 LLVM 原生码。  
+Hi 是一门静态编译语言：缩进语法、类型推断、简化所有权，直接生成 LLVM 原生码。
 本仓库同时包含**两个可互相验证的编译器**、**57 个标准库模块**、**纯 Hi 编写的工具链**与完整文档。
 
 | 项 | 值 |
 |---|---|
-| 语言 / 编译器 / 字节码链版本 | **0.1.18**（当前包附 Linux x86-64 ELF 与 Windows x64 PE64 双平台预编译） |
-| 生产编译器 | `hi`（Rust + LLVM 18）`bin/hi_v0.1.18`（Linux）/ `bin/hi_v0.1.18.exe`（Windows） |
-| 自举编译器 | `hic`（Hi 编写本体）`bin/hic_v0.1.18`（Rust 启动器）+ `bin/hic_v0.1.18_body`（Windows 为同名 `.exe`） |
-| 自举固定点 | A→B→C→D，**B == C == D**，IR md5 `37d51f91db677b905029b24b63cc5ff8`（6,214,812 B） |
-| 平台 | **Linux x86-64 ELF 0.1.18 + Windows x64 PE64 0.1.18 双平台预编译随包**（`bin/` 仅含当前版本编译器/IDE/工具，Windows 为 `.exe`；不含历史旧二进制）。Windows 11 x64 实测 `run_all.py` 21/21 组通过，详见 [`Windows适配说明.md`](Windows适配说明.md) |
+| 语言 / 编译器 / 字节码链版本 | **0.1.19**（当前包附 Linux x86-64 ELF 0.1.19 与 Windows x64 PE64 0.1.18 双平台预编译） |
+| 生产编译器 | `hi`（Rust + LLVM 18）`bin/hi_v0.1.19`（Linux）/ `bin/hi_v0.1.18.exe`（Windows，待重建） |
+| 自举编译器 | `hic`（Hi 编写本体）`bin/hic_v0.1.19`（Rust 启动器）+ `bin/hic_v0.1.19_body`（Windows 随包为 `hic_v0.1.18.exe` / `hic_v0.1.18_body.exe`，待重建） |
+| 自举固定点 | A→B→C→D，**B == C == D**，IR md5 `b75c65612b27770d8838f5890c4c21f5`（6,260,738 B） |
+| 平台 | **Linux x86-64 ELF 0.1.19 + Windows x64 PE64 0.1.18（待 Windows 环境重建）随包**（`bin/` 仅含当前版本编译器/IDE/工具，Windows 为 `.exe`；不含历史旧二进制）。Windows 11 x64 实测 `run_all.py` 21/21 组通过，详见 [`Windows适配说明.md`](Windows适配说明.md) |
 | 标准库 | **57 模块**（0.1.17 增补 `base32`/`fnmatch`/`fractions`/`calendar`/`difflib`/`primes`），纯 Hi 编写，`hi`/`hic` 双端逐字验证 + Python 标准库差分 |
 | 示例回归 | **34/34** 原生示例与 Rust hi 输出逐字一致；另有 `web_todo`（Web 组）与 `app_notes`（App 组）两个 wasm 示例 |
 | 标准库矩阵 | **46/46** 双端逐字一致（含 0.1.14 新模块与修复项），另有 6 个 0.1.17 新模块差分 6/6 |
-| hip 包管理 | **2.2.0**：依赖递归安装 + `hip.lock` + `--frozen` + `pack`/`verify` + 多版本 `pin`/`active`/`outdated`，34 场景双端逐字一致 + 13 项结果断言 |
+| hip 包管理 | **2.4.1**：按包名从官网类 PyPI 仓库联网安装（SHA-256 校验 + 依赖自动联网拉取）+ 依赖递归安装 + URL 安装 + 可执行位保留 + `hip.lock` + `--frozen` + `pack`/`verify` + 多版本 `pin`/`active`/`outdated` + 锁清理，34 场景双端逐字一致 + 13 项断言 + 31 项联网仓库断言 + 28 项源码链接断言 + 17 项包申请审核断言 |
 | IDE | HiStudio **0.1.6**、HiIDE **1.5.0**（独立编号，未改源码，不随编译器联动） |
 | 双端差分 | **20/20** 与 `hic` 逐字一致（含数组传参） |
 | 闭包专项 | **6/6** 双端逐字一致（`fn(T) -> R` / lambda / 间接调用） |
@@ -30,11 +29,17 @@ Hi 是一门静态编译语言：缩进语法、类型推断、简化所有权�
 
 ## 一、最近版本新增内容
 
+### 0.1.19（2026-12-26）
+
+- **用户实测 15 项缺陷全部修复**：编译器/核心/标准库 8 项（`hic` 多 `use` E9 误报、hic `print([int])` 静默错值、hi 多 `Result<str, str>` 推断串味、hic `not f(args)` 恒真、`argv(i)` 共享缓冲区覆盖、JSON 对象/混合数组、hic 大程序 `%LmNNN` 未定义、`match` 副作用重复求值）+ `hip` 2.2.1 七项（URL 安装、连字符包名、可执行位保留、相对 zip 路径、锁清理、entry 可选、版本横幅对齐）。
+- **版本与产物**：`hi` / `hic` / 语言 / 标准库 / 字节码链统一 **0.1.19**，`hip` 升至 **2.4.1**（接入官网类 PyPI 联网仓库，按 `installMode` 区分「站点有源码」与「站点仅有记录、按外部源码链接取码」两类形态），网站 **1.3.10**；Linux 预编译产物 `bin/hi_v0.1.19`、`bin/hic_v0.1.19`、`bin/hic_v0.1.19_body`、`bin/hip_v2.4.1_hi/hic`、`bin/hiide_v1.5.0_hi/hic`；自举固定点 B==C==D；新增 `tests/verify_regress_0.1.19.py`（15/15），`run_all.py` 扩为 **25 组**（25/25 全通过）。
+- **Windows 说明**：本构建环境无 MSVC / Windows SDK，`bin/*_v0.1.18.exe` 保留原命名，未冒充 0.1.19；在 Windows 11 x64 按 `Windows适配说明.md` §1 可重建全部 `.exe`。详见 `VERSION.md` 与 `CHANGELOG.md`。
+
 ### 0.1.18（2026-12-25）
 
 - **0.1.17 交接项全部收敛**：`range` 1/2/3 参（含负步长，0/4 参编译期拒绝）双端一致；`hic` 二维嵌套列表 `[[T]]`（行取值、`len(a[i])`、二维下标读写、函数返回等）9 例差分全部收敛；块级作用域/未定义变量检查 E15 双端对齐；K10 结构体列表字段接借用实参改为深拷贝快照（fixed）；`byte_put` 对字符串字面量绑定双端可写（`hi` 堆副本、`hic` `concat(s, "")`）；`hi` 常量数组下标越界编译期检查对齐 `hic` E13。`tests/remaining_diff_0.1.17/` 实测 **15/15 一致**。
 - **自举与后端健壮性**：修复 `hic` `continue`/`break` 误选已闭合内层 `while`（未过滤 `WON==1` 与边界等号）导致自举 B 代死循环的潜伏 bug；`STRV` 扩至 65536、`IRL` 扩至 500000；块作用域检查基于 `tc_strip_async` 前原始快照并跳过数字字面量，避免 `async def` 与 `0x` 十六进制误报。
-- **版本、产物与验证**：`hi`/`hic`/语言/标准库/字节码链统一 **0.1.18**；新增 `bin/hi_v0.1.18`（110,013,424 B，纯静态 LLVM，md5 `3db657c46dfef5759caa4ff7840ccd91`）、`bin/hic_v0.1.18`（630,376 B，md5 `a240f5f3386ca02b531c68beb85ffaeb`）、`bin/hic_v0.1.18_body`（1,046,792 B，md5 `2a86049ccde265cbe6864c116174eecd`），干净包已剔除历史旧二进制与旧 IDE；固定点 B==C==D IR md5 `37d51f91db677b905029b24b63cc5ff8`（6,214,812 B），字节码链 A==B（`75c23f0a…`）；新增 `tests/verify_regress_0.1.18.py`（20/20），`run_all.py` 扩为 **21 组**。
+- **版本、产物与验证**：`hi`/`hic`/语言/标准库/字节码链统一 **0.1.18**；新增 `bin/hi_v0.1.18`（110,013,424 B，纯静态 LLVM，md5 `3db657c46dfef5759caa4ff7840ccd91`）、`bin/hic_v0.1.18`（630,376 B，md5 `a240f5f3386ca02b531c68beb85ffaeb`）、`bin/hic_v0.1.18_body`（1,046,792 B，md5 `2a86049ccde265cbe6864c116174eecd`），干净包已剔除历史旧二进制与旧 IDE；固定点 B==C==D（0.1.18 IR md5 `37d51f91db677b905029b24b63cc5ff8`），字节码链 A==B（`75c23f0a…`）；新增 `tests/verify_regress_0.1.18.py`（20/20），`run_all.py` 扩为 **21 组**。
 - **Windows 0.1.18 PE64 产物（2026-12-25）**：在 Windows 11 x64 用同一份 0.1.18 源码从零重建并随包附带 `bin/hi_v0.1.18.exe`（83,547,136 B，md5 `caad0a2edf24f7900d077e54f97f85ec`）、`bin/hic_v0.1.18.exe`（530,944 B，md5 `dea834db1964213f56b2d6ed9eb931d6`）、`bin/hic_v0.1.18_body.exe`（1,442,304 B，md5 `5981687e540043989809c587ea1380ed`）、`bin/hip_v2.2.0_hi.exe` / `bin/hip_v2.2.0_hic.exe`、`bin/hiide_v1.5.0_hi.exe` / `bin/hiide_v1.5.0_hic.exe`、`bin/histudio_v0.1.6.exe`；Windows 实测 `run_all.py` **21/21** 全部通过，Electron 宿主契约 8/8，详见 [`Windows适配说明.md`](Windows适配说明.md) §2/§4。
 
 ### 0.1.16（2026-12-23）
@@ -459,16 +464,16 @@ Electron 宿主契约 8/8 通过（`node test_host.js`），Wails 服务层 `go 
 
 ```bash
 # 生产编译器（stdlib 由 HI_STDLIB 指定）
-HI_STDLIB=stdlib ./bin/hi_v0.1.18 run examples/test_easy.hi
+HI_STDLIB=stdlib ./bin/hi_v0.1.19 run examples/test_easy.hi
 
 # 自举编译器（启动器自动携带 stdlib）
-./bin/hic_v0.1.18 run examples/test_easy.hi
+./bin/hic_v0.1.19 run examples/test_easy.hi
 
 # 编译为可执行文件
-./bin/hic_v0.1.18 build examples/test_easy.hi -o /tmp/easy && /tmp/easy
+./bin/hic_v0.1.19 build examples/test_easy.hi -o /tmp/easy && /tmp/easy
 ```
 
-`hi` 需要 Rust 构建产物（`compiler/hi-rust`），`hic` 本体是 `bin/hic_v0.1.18_body`，由 C 代自举产物部署。
+`hi` 需要 Rust 构建产物（`compiler/hi-rust`），`hic` 本体是 `bin/hic_v0.1.19_body`，由 C 代自举产物部署。
 
 ---
 

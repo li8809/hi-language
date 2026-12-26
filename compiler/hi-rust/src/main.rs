@@ -12,9 +12,9 @@
 
 use std::process::{Command, Stdio};
 
-// 版本统一规范（见根目录 VERSION.md）：编译器 = 字节码链 = Hi 语言 = 0.1.18。
+// 版本统一规范（见根目录 VERSION.md）：编译器 = 字节码链 = Hi 语言 = 0.1.19。
 // 两个编译器（hi / hic）的版本号恒相同，共享此值。
-const VERSION: &str = "0.1.18";
+const VERSION: &str = "0.1.19";
 
 // 移动端宿主工程生成（0.1.12 / #16）：与 hic 启动器共用 runtime/mobile/gen.rs。
 #[path = "../../../runtime/mobile/gen.rs"]

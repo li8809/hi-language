@@ -293,6 +293,52 @@ pub fn result_payload(ty: &str) -> Option<String> {
     }
 }
 
+/// 0.1.19 BUG-003: 提取 Result<T, E> 的 E 类型，使 err(...) 严格按声明签名包装，
+/// 不再受同文件多个 Result 函数的局部变量推断串味影响。
+pub fn result_err_payload(ty: &str) -> Option<String> {
+    let t = ty.trim();
+    if !t.starts_with("Result") {
+        return None;
+    }
+    let rest = t[6..].trim_start();
+    if !rest.starts_with('<') {
+        return None;
+    }
+    let b = rest.as_bytes();
+    let mut depth = 0i32;
+    let mut comma = None;
+    let mut i = 1usize;
+    while i < b.len() {
+        let c = b[i];
+        if c == b'<' {
+            depth += 1;
+        } else if c == b'>' {
+            if depth == 0 {
+                break;
+            }
+            depth -= 1;
+        } else if c == b',' && depth == 0 && comma.is_none() {
+            comma = Some(i);
+        }
+        i += 1;
+    }
+    let c = comma?;
+    let mut end = i;
+    let mut d = 0i32;
+    let mut j = c + 1;
+    while j < b.len() {
+        let ch = b[j];
+        if ch == b'<' { d += 1; }
+        else if ch == b'>' {
+            if d == 0 { end = j; break; }
+            d -= 1;
+        }
+        j += 1;
+    }
+    let inner = rest[c + 1..end].trim();
+    if inner.is_empty() { None } else { Some(inner.to_string()) }
+}
+
 fn norm_type(ty: &str) -> String {
     let t = ty.trim();
     if let Some(p) = result_payload(t) {
@@ -816,6 +862,8 @@ fn rw_constructors(
     code: &str,
     var_ty: &HashMap<String, String>,
     fn_ret: &HashMap<String, String>,
+    decl_ok: &str,
+    decl_err: &str,
 ) -> String {
     let b = code.as_bytes();
     let n = b.len();
@@ -865,8 +913,21 @@ fn rw_constructors(
                     }
                     if let Some(cl) = close {
                         let inner_raw = &code[p + 1..cl];
-                        let inner = rw_constructors(inner_raw, var_ty, fn_ret);
-                        let ty = infer_expr(inner.trim(), var_ty, fn_ret);
+                        let inner = rw_constructors(inner_raw, var_ty, fn_ret, decl_ok, decl_err);
+                        let inferred = infer_expr(inner.trim(), var_ty, fn_ret);
+                        let declared = if w == "ok" { decl_ok } else { decl_err };
+                        // 0.1.19 兼容：实参为明确的数字/bool 字面量且与声明 payload 冲突时，
+                        // 保留字面量自身类型（历史宽松行为，如 Result<int, str> 中 err(404)），
+                        // 其余情况严格按函数声明的 Result<T, E> 包装，避免 BUG-003 推断串味。
+                        let e = inner.trim();
+                        let lit_conflict = !declared.is_empty()
+                            && declared != inferred
+                            && (is_number_lit(e) || e == "true" || e == "false");
+                        let ty = if !declared.is_empty() && !lit_conflict {
+                            declared.to_string()
+                        } else {
+                            inferred
+                        };
                         let call = if w == "ok" {
                             match ty.as_str() {
                                 "str" => format!("__hi_rt_res_ok_str({})", inner),
@@ -988,6 +1049,8 @@ pub fn expand_result(src: &str) -> String {
 
     let mut var_ty: HashMap<String, String> = HashMap::new();
     let mut var_res_t: HashMap<String, String> = HashMap::new();
+    let mut decl_ok = String::new();
+    let mut decl_err = String::new();
     let mut tmp = 0usize;
     let mut out: Vec<String> = Vec::new();
 
@@ -999,9 +1062,11 @@ pub fn expand_result(src: &str) -> String {
         let indent = &code[..lead.min(code.len())];
 
         if let Some(def) = parse_def(code) {
-            let (name, params, _ret) = def;
+            let (name, params, ret) = def;
             var_ty.clear();
             var_res_t.clear();
+            decl_ok = result_payload(&ret).map(|t| simple_payload(&t)).unwrap_or_default();
+            decl_err = result_err_payload(&ret).map(|t| simple_payload(&t)).unwrap_or_default();
             if let Some(ps) = fn_params.get(&name) {
                 for (pn, pt) in ps {
                     if let Some(t) = result_payload(pt) {
@@ -1032,7 +1097,7 @@ pub fn expand_result(src: &str) -> String {
                 Some(p) => (Some(code_noq[..p].trim().to_string()), code_noq[p + 1..].trim().to_string()),
                 None => (None, code_noq.trim().to_string()),
             };
-            let rhs = rw_constructors(&rhs_raw, &var_ty, &fn_ret);
+            let rhs = rw_constructors(&rhs_raw, &var_ty, &fn_ret, &decl_ok, &decl_err);
             let rhs = rw_result_types(&rhs);
             let tname = format!("__hi_res_tmp{}", tmp);
             tmp += 1;
@@ -1074,7 +1139,7 @@ pub fn expand_result(src: &str) -> String {
         }
 
         // 2) 普通行：类型重写 + 构造器重写
-        let rw = rw_constructors(code, &var_ty, &fn_ret);
+        let rw = rw_constructors(code, &var_ty, &fn_ret, &decl_ok, &decl_err);
         let rw = rw_result_types(&rw);
 
         // 先记录变量类型（用原始行 + 旧环境推断 RHS）

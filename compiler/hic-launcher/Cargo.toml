@@ -1,6 +1,6 @@
 [package]
 name = "hic-launcher"
-version = "0.1.18"
+version = "0.1.19"
 edition = "2021"
 description = "hic 启动器 —— 零运行时依赖的 Rust 实现（替代原 Python 版）"
 license = "GPL-3.0-or-later"

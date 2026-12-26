@@ -1,4 +1,15 @@
-## 一、当前版本（0.1.18）
+## 一、当前版本（0.1.19）
+
+> 0.1.19（2026-12-26）：**用户实测 15 项缺陷全部修复**（编译器/核心/标准库 8 项 + hip 7 项），通过 25 组全量回归与 15/15 专项回归。
+> Linux 预编译产物已升级为 `bin/hi_v0.1.19`、`bin/hic_v0.1.19`、`bin/hic_v0.1.19_body`，
+> `hip` 升至 **2.4.1**（新增 `hip install <URL>`、连字符包名、可执行位保留、锁文件清理、entry 可选、版本串同步；
+> 并接入官网类 PyPI 软件包仓库 `https://hi.hitools.org/api/packages`，支持按包名/版本约束联网下载、SHA-256 校验、依赖自动联网拉取；
+> 2.4.0 新增源码链接安装与后台包数据管理、公众申请、管理员审核；2.4.1 按站点真实两种包形态精确分流：
+> `site-code`（站点有源码，直接取站内 zip / 单 `.hi` / `siteFiles` 清单）与 `source-link`（站点仅有记录，按外部 `source` 链接取完整代码））。
+> **Windows PE64 产物仍为 0.1.18**：本构建环境无 MSVC / Windows SDK，`.exe` 保留 `bin/*_v0.1.18.exe` 命名未冒充 0.1.19；
+> 在 Windows 11 x64 按 `Windows适配说明.md` §1 可用 0.1.19 源码重建全部 `.exe`。
+> 本体源码 `compiler/hic/hic_llvm_v1.9.30_修复版.hi` 21,527 行 / 1,041,247 B，md5 `27487bff56b8c6fc2d6c0b6ab9b5645a`；
+> 自举固定点 A→B→C→D 实测 **B == C == D**，IR md5 `b75c65612b27770d8838f5890c4c21f5`（6,260,738 B）。
 
 > 0.1.18（2026-12-25）：完成 0.1.17 交接清单全部收尾 —— `range` 1/2/3 参双端一致、`hic` 二维嵌套列表（`[[T]]`）收敛、
 > 块级词法作用域 E15 双端对齐、结构体列表字段借用实参深拷贝快照（K10 fixed）、字符串字面量绑定可写副本、常量下标越界双端编译期拒绝；
@@ -11,17 +22,37 @@
 
 | 组件 | 版本 | 规则 | 版本声明位置 |
 |---|---|---|---|
-| 生产编译器 `hi`（Rust + LLVM 18） | **0.1.18** | 与 hic 恒相同 | `compiler/hi-rust/Cargo.toml`、`src/main.rs` 的 `VERSION` |
-| 自举编译器 `hic`（Hi 本体） | **0.1.18** | 与 hi 恒相同 | `compiler/hic-launcher/Cargo.toml`、`src/main.rs` 的 `VERSION`、`bin/hic_v0.1.18_body` |
-| 字节码链（hvm / hic bytecode） | **0.1.18** | 与编译器相同 | 无独立声明，随编译器；0.1.18 实测 A==B md5 `75c23f0a735a4edc79290a40f48fa175` |
-| Hi 语言 | **0.1.18** | 与编译器相同 | 本表（语言规格以此为准） |
-| 标准库 `stdlib` | **0.1.18** | 随语言联动 | 57 模块（纯 Hi 自包含，无增减） |
+| 生产编译器 `hi`（Rust + LLVM 18） | **0.1.19** | 与 hic 恒相同 | `compiler/hi-rust/Cargo.toml`、`src/main.rs` 的 `VERSION` |
+| 自举编译器 `hic`（Hi 本体） | **0.1.19** | 与 hi 恒相同 | `compiler/hic-launcher/Cargo.toml`、`src/main.rs` 的 `VERSION`、`bin/hic_v0.1.19_body` |
+| 字节码链（hvm / hic bytecode） | **0.1.19** | 与编译器相同 | 无独立声明，随编译器；0.1.18 实测 A==B md5 `75c23f0a735a4edc79290a40f48fa175` |
+| Hi 语言 | **0.1.19** | 与编译器相同 | 本表（语言规格以此为准） |
+| 标准库 `stdlib` | **0.1.19** | 随语言联动 | 57 模块（纯 Hi 自包含，无增减） |
 | 桌面 IDE `HiStudio`（histudio-rs） | **0.1.6** | 独立编号 | 未改源码，不联动 |
 | 终端 IDE `HiIDE`（`tools/hiide/src/hiide_v1.5.0.hi`） | **1.5.0** | 独立编号 | 未改源码，不联动 |
-| 文档站 `web/` | **1.3.3** | 独立编号 | 原 Vercel 官网代码（`web/src/sitegen.hi`），文档与 IDE 内容同步 0.1.18 / HiStudio 0.1.6 / HiIDE 1.5.0，VPS 与 Vercel 共用同一份 `web/` |
-| `hip` 包管理器（`tools/hip/hip_v2.2.0.hi`） | **2.2.0** | 独立编号 | 未改源码，不联动 |
+| 文档站 `web/` | **1.3.10** | 独立编号 | 官网域名 **hi.hitools.org**（`web/src/sitegen.hi`），文档与 IDE 内容同步 0.1.19 / HiStudio 0.1.6 / HiIDE 1.5.0，VPS 与 Vercel 共用同一份 `web/`；1.3.4 新增软件包索引、公开 Bug 反馈与后台 Bug 汇总；1.3.5 新增页面统一改用 Lumina UI SDK v0.7.1 官方组件，页脚文案改为「联系与授权：hi@hitools.org」；1.3.6 移除类比措辞并修复标准库页锚点遮挡；1.3.7 同步 0.1.19 / hip 2.2.1 与 15 项 Bug 已修复状态；1.3.8 同步 hip 2.3.0 联网安装命令与仓库说明；1.3.9 新增源码链接字段、公开申请与管理员审核、后台包数据管理并切换默认域名为 hi.hitools.org；1.3.10 明确站点两类包形态（站点有源码 `site-code` / 站点仅有记录 `source-link`），补齐 `siteFiles` 与两类中英文表单、标签和指南 |
+| `hip` 包管理器（`tools/hip/hip_v2.4.1.hi`） | **2.4.1** | 独立编号 | 0.1.19 修复 7 项缺陷；2.3.0 新增对接官网 `/api/packages` 的联网安装与依赖联网解析；2.4.0 新增源码链接安装与 hi.hitools.org 默认域名；2.4.1 按 `installMode` 分流站点有源码（`url`/`siteFiles`）与站点仅有记录（外部 `source`） |
 
 **核心约束**（保持不变）：`hi` 与 `hic` 版本号恒相同；编译器版本 = 字节码链版本 = Hi 语言版本 = 标准库版本；独立工具各自编号；版本只用 `主.次.修订`。
+
+### 0.1.19 修复明细（15 项用户实测缺陷）
+
+| 编号 | 组件 | 修复内容 |
+|---|---|---|
+| bug-001 | hic | `tc_check_unsupported_syntax` 的 str 变量名表按 `def` 边界重置，消除多 `use` 模块跨作用域 E9 误报 |
+| bug-002 | hic | 新增 `tc_check_print_args`，直接 `print` 列表/数组按 [TYPECK][E4] 报错，与 hi 一致，不再静默打印 `1` |
+| bug-003 | hi | `resultpass` 按所在函数 `Result<T, E>` 声明类型选择 `ok/err` 包装器，杜绝多 Result 函数推断串味 |
+| bug-004 | hic | `not <call>` 改用完整边界扫描 `lg_scan_right` 取操作数，修复带参函数调用恒真 |
+| bug-005 | runtime | `hi` / `hic` 的 `argv(i)` 均返回 `strdup` 独立副本，不再共享 C argv 缓冲区 |
+| bug-006 | stdlib | `json_array_len` / `json_array_get` 按 JSON 顶层元素边界扫描，支持对象数组与混合数组 |
+| bug-007 | hic | 函数/参数表扩容至 32768/524288，`Lm` 补发按实际最大 IL 扫描，消除大程序 `%LmNNN` 未定义 |
+| bug-008 | hi / hic | `match` 副作用 scrutinee 先求值一次到临时变量，纯标识符保持内联以免 str move |
+| bug-009 | hip | 新增 `hip install <URL>`（http/https zip 经 `net_download` 下载后安装） |
+| bug-010 | hip | 包名/版本分界从右向左找「-数字」并读取清单 `entry`，支持连字符包名 |
+| bug-011 | runtime | `hi_shim_copy_file` 保留源文件权限位，`hip install` 保留可执行位 |
+| bug-012 | runtime | `hi_shim_zip_dir` 将相对 zip 路径转绝对路径，修复 `hip new` + `hip pack` 产物丢失 |
+| bug-013 | hip | `hip remove` 同步清理 `hip.lock`，`hip verify` 不再误报 MISSING |
+| bug-014 | hip | `hip check` 的 `entry` 改为可选（默认 `<name>.hi`），入口文件缺失仅警告 |
+| bug-015 | hip | 版本横幅与本文件及双编译器版本一致（0.1.19 时为 `hip 2.2.1 (Hi 0.1.19 ...)`，当前 2.4.1 为 `hip 2.4.1 (Hi 0.1.19 ...)`） |
 
 ### 0.1.18 修复与新增明细
 
@@ -49,7 +80,7 @@
 | 桌面 IDE `HiStudio`（histudio-rs） | **0.1.6** | 独立编号 | 未改源码，不联动 |
 | 终端 IDE `HiIDE`（`tools/hiide/src/hiide_v1.5.0.hi`） | **1.5.0** | 独立编号 | 未改源码，不联动 |
 | 文档站 `web/` | **1.3.1** | 独立编号 | 未改源码，不联动 |
-| `hip` 包管理器（`tools/hip/hip_v2.2.0.hi`） | **2.2.0** | 独立编号 | 未改源码，不联动 |
+| `hip` 包管理器（`tools/hip/hip_v2.3.0.hi`） | **2.3.0** | 独立编号 | 0.1.19 修复 7 项缺陷；2.3.0 新增对接官网 `/api/packages` 的联网安装与依赖联网解析，23 组回归 |
 
 **核心约束**（保持不变）：`hi` 与 `hic` 版本号恒相同；编译器版本 = 字节码链版本 = Hi 语言版本 = 标准库版本；独立工具各自编号；版本只用 `主.次.修订`。
 

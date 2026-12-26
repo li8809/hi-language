@@ -616,6 +616,16 @@ int hi_shim_copy_file(const char *src, const char *dst) {
     }
     fclose(fi);
     fclose(fo);
+#ifndef _WIN32
+    /* 0.1.19 BUG-011: 保留源文件权限位（尤其可执行位），
+       避免 hip install 后 bin/ 下脚本/程序变为 644。 */
+    {
+        struct stat st;
+        if (stat(s, &st) == 0) {
+            (void)chmod(d, st.st_mode & 07777);
+        }
+    }
+#endif
     return rc;
 }
 
@@ -1139,9 +1149,22 @@ int hi_shim_zip_dir(const char *src_dir, const char *folder, const char *zip_pat
     free(wfolder);
     rc = (sp == 0) ? 0 : -1;
 #else
+    /* 0.1.19 BUG-012: zip_path 若为相对路径，cd 到临时 stage 后会把 zip 写进 stage，
+       随后 stage 被删除导致产物凭空消失。这里先转成绝对路径。 */
+    char zabs[4096];
+    const char *zout = shim_path(zip_path, zabs, sizeof(zabs));
+    if (zout[0] != '/') {
+        char cwd[4096];
+        if (getcwd(cwd, sizeof(cwd)) == NULL) {
+            hi_shim_remove_all(stage);
+            return -1;
+        }
+        snprintf(zabs, sizeof(zabs), "%s/%s", cwd, zout);
+        zout = zabs;
+    }
     char cmd[16384];
     snprintf(cmd, sizeof(cmd),
-             "cd \"%s\" && zip -qr \"%s\" \"%s\" >/dev/null 2>&1", stage, zip_path, folder);
+             "cd \"%s\" && zip -qr \"%s\" \"%s\" >/dev/null 2>&1", stage, zout, folder);
     rc = system(cmd) == 0 ? 0 : -1;
 #endif
     hi_shim_remove_all(stage);

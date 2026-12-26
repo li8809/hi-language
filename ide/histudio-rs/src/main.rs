@@ -75,10 +75,10 @@ impl HiStudio {
         // 双平台混合包中无后缀文件是 Linux ELF：Windows 上必须优先取 .exe 版本
         let ext = if cfg!(windows) { ".exe" } else { "" };
         let hi_default = find_first_existing(&[
-            exe_dir.join(format!("hi_v0.1.18{ext}")),
-            exe_dir.join(format!("../bin/hi_v0.1.18{ext}")),
-            cand.join(format!("bin/hi_v0.1.18{ext}")),
-            PathBuf::from(format!("bin/hi_v0.1.18{ext}")),
+            exe_dir.join(format!("hi_v0.1.19{ext}")),
+            exe_dir.join(format!("../bin/hi_v0.1.19{ext}")),
+            cand.join(format!("bin/hi_v0.1.19{ext}")),
+            PathBuf::from(format!("bin/hi_v0.1.19{ext}")),
             exe_dir.join(format!("hi{ext}")),
             exe_dir.join(format!("../bin/hi{ext}")),
             cand.join(format!("bin/hi{ext}")),
@@ -86,10 +86,10 @@ impl HiStudio {
             PathBuf::from("hi"),
         ]);
         let hic_default = find_first_existing(&[
-            exe_dir.join(format!("hic_v0.1.18{ext}")),
-            exe_dir.join(format!("../bin/hic_v0.1.18{ext}")),
-            cand.join(format!("bin/hic_v0.1.18{ext}")),
-            PathBuf::from(format!("bin/hic_v0.1.18{ext}")),
+            exe_dir.join(format!("hic_v0.1.19{ext}")),
+            exe_dir.join(format!("../bin/hic_v0.1.19{ext}")),
+            cand.join(format!("bin/hic_v0.1.19{ext}")),
+            PathBuf::from(format!("bin/hic_v0.1.19{ext}")),
             exe_dir.join(format!("hic{ext}")),
             exe_dir.join(format!("../bin/hic{ext}")),
             cand.join(format!("bin/hic{ext}")),

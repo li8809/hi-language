@@ -1,6 +1,6 @@
 # 技术文档
 
-> 版本 **0.1.18** · 面向想理解实现细节的读者：语言机制、两个编译器、自举链、包管理与工具链。
+> 版本 **0.1.19** · 面向想理解实现细节的读者：语言机制、两个编译器、自举链、包管理与工具链。
 > 面向使用者的教程在 [`../用户文档/`](../用户文档/)。
 
 ## 文档清单
@@ -20,12 +20,12 @@
 | [`Web绑定与组件框架.md`](Web绑定与组件框架.md) | 0.2 第七步（#14）：`dom` / `ui` API、闭包 dispatch、信号组件模型、路由、hic 约束与 5 处本体修复 | 写浏览器应用，或想改 Web 绑定/组件框架 |
 | [`APP壳与原生桥.md`](APP壳与原生桥.md) | 0.2 第八步（#15）：APP 包 manifest、`app.hi` 原生桥、壳协议与权限模型、`hi/hic app build/run`、桌面壳 | 打包 APP、写原生能力，或想改壳/桥 |
 | [`交叉编译与移动端打包.md`](交叉编译与移动端打包.md) | 0.2 第九步（#16）：`build --target`（Android NDK / iOS）、`--sysroot/--emit-obj`、`app build --target android\|ios` 宿主工程与同步桥 | 交叉编译原生程序、生成 APK/IPA 宿主工程，或想改交叉链接/移动端模板 |
-| [`hip包管理指南.md`](hip包管理指南.md) | `hip` 2.2.0 的 19 条命令、依赖递归安装与 `hip.lock`、`--frozen`、打包校验、版本管理、`HI_STDLIB` 对接 | 装包、发包、组织多包项目 |
+| [`hip包管理指南.md`](hip包管理指南.md) | `hip` 2.4.1 的 19 条命令、官网 `hi.hitools.org` 联网仓库与站点两类包形态（`site-code` 站点有源码 / `source-link` 站点仅有记录）、依赖递归安装与 `hip.lock`、`--frozen`、打包校验、版本管理、`HI_STDLIB` 对接 | 装包、发包、组织多包项目 |
 | [`IDE能力说明.md`](IDE能力说明.md) | HiStudio 0.1.6 与 HiIDE 1.5.0（`find`/`grep`/`symbols`/`replace` 等）的能力、实现与边界 | 用 IDE 或想扩展它 |
 | [`原生类型与运行时.md`](原生类型与运行时.md) | 0.2 第一步：内建 `dict` / `strbuf` 的 API、语义、注入机制与 10 万键基准 | 用字典/可变字符串写库、或想改原生运行时 |
 | [`闭包与一等函数.md`](闭包与一等函数.md) | 0.2 第二步（#9）：`fn(T) -> R` 函数类型、lambda、按值捕获、统一 ABI 与两端实现 | 写回调/工厂函数、或想改闭包 pass |
 | [`Result与错误传播.md`](Result与错误传播.md) | 0.2 第三步（#10）：`Result<T, E>`、`ok/err`、`?` 传播、`unwrap_*`、运行时与两端实现 | 写可失败函数、或想改 result pass |
-| [`已知缺陷与规避-v1.4.md`](已知缺陷与规避-v1.4.md) | K1~K17 与 0.1.15~0.1.18 补记：已修复的根因与修法、K1~K10 fixed 护栏（原剩余 15+2 项差分已于 0.1.18 收敛）、验收命令 | 遇到「两端不一致」或准备改编译器 |
+| [`已知缺陷与规避-v1.4.md`](已知缺陷与规避-v1.4.md) | K1~K17 与 0.1.15~0.1.19 补记：已修复的根因与修法、K1~K10 fixed 护栏（原剩余 15+2 项差分已于 0.1.19 收敛）、验收命令 | 遇到「两端不一致」或准备改编译器 |
 | [`示例代码/`](示例代码/) | 可运行的小程序（hello / fib / loops / point / concurrent / parallel / stdlib 综合） | 想快速看某个特性的写法 |
 
 ## 与代码的对应关系
@@ -33,12 +33,12 @@
 | 目录 | 内容 |
 |---|---|
 | `compiler/hi-rust/` | `hi` 的全部 Rust 源码（loader / lexer / parser / typeck / infer / borrowck / codegen） |
-| `compiler/hic/` | `hic` 本体源码 `hic_llvm_v1.9.30_修复版.hi`（21,345 行 / 316 个 `def`，含 `normalize_tokens_fix`、`str_list_new_pass`、`bool_arr_mark_pass`、0.1.18 新增块级作用域 `tc_check_block_scope`、重写 `expand_rangefor` / `expand_nested_arrays` 与 `expand_str_lit_assign` 等） |
-| `compiler/bytecode-chain/` | 早期字节码 VM 与自举验证（逻辑版本随编译器为 0.1.18；A == B md5 `75c23f0a…`，非现行 LLVM 编译路径） |
+| `compiler/hic/` | `hic` 本体源码 `hic_llvm_v1.9.30_修复版.hi`（21,345 行 / 316 个 `def`，含 `normalize_tokens_fix`、`str_list_new_pass`、`bool_arr_mark_pass`、0.1.19 新增块级作用域 `tc_check_block_scope`、重写 `expand_rangefor` / `expand_nested_arrays` 与 `expand_str_lit_assign` 等） |
+| `compiler/bytecode-chain/` | 早期字节码 VM 与自举验证（逻辑版本随编译器为 0.1.19；A == B md5 `75c23f0a…`，非现行 LLVM 编译路径） |
 | `stdlib/` | **57 个标准库模块**（单一权威副本；0.1.16 增 `url`/`ini`/`deque`/`bisect`/`text`/`hmac`，0.1.17 增 `base32`/`fnmatch`/`fractions`/`calendar`/`difflib`/`primes`）+ `native_rt.ll` / `native_rt.decls`（原生运行时 IR） |
 | `runtime/` | 原生运行时源码 `hi_rt.c`、生成脚本 `gen_rt.py`、WASM PAL `wasm_pal.c`、Web 闭包桥 `web_bridge.c`、JS 胶水 `web/`（`hi_runtime.js` / `run.js` / `index.html`）与 APP 壳 `app/hi_app_shell.js`、移动端宿主模板 `mobile/`；**Windows 兼容层 `win32_compat.c`、WinHTTP 版 curl `win32_curl.c`、跨平台垫片 `hi_shim.c`** |
-| `bin/` | 只含**当前 0.1.18 版本**产物：Linux x86-64 ELF（`hi_v0.1.18` 纯静态 LLVM、`hic_v0.1.18` 启动器、`hic_v0.1.18_body` 本体、`histudio_v0.1.6`、`hiide_v1.5.0_hi/hic`、`hip_v2.2.0_hi/hic`）+ **Windows x64 PE64** 同版本 `.exe`（`hi_v0.1.18.exe`、`hic_v0.1.18.exe`、`hic_v0.1.18_body.exe`、`histudio_v0.1.6.exe`、`hiide_v1.5.0_hi/hic.exe`、`hip_v2.2.0_hi/hic.exe`）+ Windows 兼容层 C 源副本；**不含旧版编译器/旧 IDE/历史 `.exe` 与历史归档**。Windows `.exe` 已随包附带，重建步骤见 [`Windows适配说明.md`](../../Windows适配说明.md) §1。详见 [`../../bin/README.md`](../../bin/README.md) |
-| `tools/hip/` | `hip` 2.2.0 包管理器（纯 Hi；`hip_v2.2.0.hi`） |
+| `bin/` | 只含**当前 0.1.19 版本**产物：Linux x86-64 ELF（`hi_v0.1.19` 纯静态 LLVM、`hic_v0.1.19` 启动器、`hic_v0.1.19_body` 本体、`histudio_v0.1.6`、`hiide_v1.5.0_hi/hic`、`hip_v2.4.1_hi/hic`）+ **Windows x64 PE64 0.1.18** `.exe`（`hi_v0.1.18.exe`、`hic_v0.1.18.exe`、`hic_v0.1.18_body.exe`、`histudio_v0.1.6.exe`、`hiide_v1.5.0_hi/hic.exe`、`hip_v2.2.0_hi/hic.exe`，待 Windows 环境重建为 0.1.19）+ Windows 兼容层 C 源副本；**不含历史归档**。Windows `.exe` 随包附带，重建步骤见 [`Windows适配说明.md`](../../Windows适配说明.md) §1。详见 [`../../bin/README.md`](../../bin/README.md) |
+| `tools/hip/` | `hip` 2.4.1 包管理器（纯 Hi；`hip_v2.4.1.hi`，默认仓库 `https://hi.hitools.org/api/packages`） |
 | `ide/histudio-rs/` | HiStudio GUI IDE（Rust / egui，0.1.6） |
 
 ## 阅读建议

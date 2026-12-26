@@ -8,7 +8,7 @@
   3) 自举产物（C 代）与 Rust hi 对同一批示例程序输出逐字一致
 
 用法：
-    python3 tests/verify_bootstrap_hic.py [--hi ./bin/hi_v0.1.18] [--keep]
+    python3 tests/verify_bootstrap_hic.py [--hi ./bin/hi_v0.1.19] [--keep]
 """
 import argparse
 import hashlib
@@ -63,9 +63,9 @@ def strip(out):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--hi", default=str(ROOT / "bin" / ("hi_v0.1.18" + (".exe" if sys.platform == "win32" else ""))))
+    ap.add_argument("--hi", default=str(ROOT / "bin" / ("hi_v0.1.19" + (".exe" if sys.platform == "win32" else ""))))
     ap.add_argument("--keep", action="store_true")
-    ap.add_argument("--compiler", default="", help="额外校验：指定 hic 本体二进制（默认 bin/hic_v0.1.18_body）")
+    ap.add_argument("--compiler", default="", help="额外校验：指定 hic 本体二进制（默认 bin/hic_v0.1.19_body）")
     a = ap.parse_args()
 
     hi = Path(a.hi).resolve()
@@ -117,13 +117,13 @@ def main():
     ok &= fixed
 
     # 自举产物 vs Rust hi
-    body = Path(a.compiler).resolve() if a.compiler else (ROOT / "bin" / ("hic_v0.1.18_body" + (".exe" if sys.platform == "win32" else "")))
+    body = Path(a.compiler).resolve() if a.compiler else (ROOT / "bin" / ("hic_v0.1.19_body" + (".exe" if sys.platform == "win32" else "")))
     print(f"== 自举产物对比: {body.name}")
     same = 0
     for f in EXAMPLES:
         p1 = run([hi, "run", f], env=env)
         # _body 本体直接运行时依赖当前目录的 hi_shim.c，需经启动器在临时工作目录调用
-        p2 = run([ROOT / "bin" / ("hic_v0.1.18" + (".exe" if sys.platform == "win32" else "")), "run", f], env=env) if "_body" in body.name else run([body, "run", f], env=env)
+        p2 = run([ROOT / "bin" / ("hic_v0.1.19" + (".exe" if sys.platform == "win32" else "")), "run", f], env=env) if "_body" in body.name else run([body, "run", f], env=env)
         s1, s2 = strip(p1.stdout), strip(p2.stdout)
         if s1 == s2 and s1:
             same += 1

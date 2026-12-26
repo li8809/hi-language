@@ -281,51 +281,93 @@ def _j_array_start(s: str, key: str) -> int:
         i += 1
     return -1
 
-# 统计顶层 key 数组中字符串元素个数。
-def json_array_len(s: str, key: str) -> int:
+# 0.1.19 BUG-006: 按 JSON 顶层元素边界扫描，支持字符串/对象/数组/数值/布尔混合数组。
+# 返回 [元素个数, 第 want 个元素的原始 JSON 文本]；want < 0 时只统计个数。
+def _j_array_scan(s: str, key: str, want: int) -> [str]:
     vs = _j_array_start(clone(s), clone(key))
+    out: [str] = list_new(2)
+    out[0] = "0"
+    out[1] = ""
     if vs < 0:
-        return 0
+        return out
     n = len(s)
     cnt = 0
     i = vs
-    while i < n and byte(s, i) != 93:  # ']'
-        if byte(s, i) == 34:
-            cnt += 1
-            i += 1
-            while i < n and byte(s, i) != 34:
-                if byte(s, i) == 92:
+    depth = 0
+    inq = false
+    elem_start = -1
+    done = false
+    while i < n and done == false:
+        c = byte(s, i)
+        if inq == true:
+            if c == 92:
+                i += 2
+            else:
+                if c == 34:
+                    inq = false
                     i += 1
-                i += 1
-        i += 1
-    return cnt
-
-# 取顶层 key 数组第 idx 个字符串元素（还原转义），越界返回空串。返回新分配串需 free_str。
-def json_array_get(s: str, key: str, idx: int) -> str:
-    vs = _j_array_start(clone(s), clone(key))
-    if vs < 0 or idx < 0:
-        return _j_empty_v14()
-    n = len(s)
-    cur = 0
-    i = vs
-    while i < n and byte(s, i) != 93:
-        if byte(s, i) == 34:
-            st = i + 1
-            e = st
-            while e < n and byte(s, e) != 34:
-                if byte(s, e) == 92:
-                    e += 1
-                e += 1
-            if cur == idx:
-                raw = _m_slice_v14(clone(s), st, e)
-                out = json_unescape(clone(raw))
-                free_str(raw)
-                return out
-            cur += 1
-            i = e + 1
+                else:
+                    i += 1
         else:
-            i += 1
-    return _j_empty_v14()
+            if c == 34:
+                inq = true
+                if depth == 0 and elem_start < 0:
+                    elem_start = i
+                i += 1
+            else:
+                if c == 123 or c == 91:
+                    if depth == 0 and elem_start < 0:
+                        elem_start = i
+                    depth += 1
+                    i += 1
+                else:
+                    if c == 125 or c == 93:
+                        if c == 93 and depth == 0:
+                            if elem_start >= 0:
+                                if cnt == want:
+                                    out[1] = _m_slice_v14(clone(s), elem_start, i)
+                                cnt += 1
+                            done = true
+                        else:
+                            depth -= 1
+                            i += 1
+                    else:
+                        if c == 44 and depth == 0:
+                            if elem_start >= 0:
+                                if cnt == want:
+                                    out[1] = _m_slice_v14(clone(s), elem_start, i)
+                                cnt += 1
+                            elem_start = -1
+                            i += 1
+                        else:
+                            if c != 32 and c != 9 and c != 10 and c != 13:
+                                if depth == 0 and elem_start < 0:
+                                    elem_start = i
+                            i += 1
+    out[0] = i2s(cnt)
+    return out
+
+# 统计顶层 key 数组元素个数（字符串 / 对象 / 数组 / 数值均可）。
+def json_array_len(s: str, key: str) -> int:
+    r = _j_array_scan(clone(s), clone(key), -1)
+    return s2i(r[0])
+
+# 取顶层 key 数组第 idx 个元素：字符串元素返回还原转义后的内容（与旧版一致），
+# 对象/数组/数值等返回原始 JSON 文本。越界返回空串。返回新分配串需 free_str。
+def json_array_get(s: str, key: str, idx: int) -> str:
+    if idx < 0:
+        return _j_empty_v14()
+    r = _j_array_scan(clone(s), clone(key), idx)
+    raw = clone(r[1])
+    if len(raw) == 0:
+        return _j_empty_v14()
+    if byte(raw, 0) == 34:
+        inner = _m_slice_v14(clone(raw), 1, len(raw) - 1)
+        out = json_unescape(clone(inner))
+        free_str(inner)
+        free_str(raw)
+        return out
+    return raw
 
 def _j_empty_v14() -> str:
     s = alloc_bytes(1)

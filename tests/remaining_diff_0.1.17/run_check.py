@@ -11,8 +11,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 _EXE = ".exe" if sys.platform == "win32" else ""
-HI = ROOT / "bin" / ("hi_v0.1.18" + _EXE)
-HIC = ROOT / "bin" / ("hic_v0.1.18" + _EXE)
+HI = ROOT / "bin" / ("hi_v0.1.19" + _EXE)
+HIC = ROOT / "bin" / ("hic_v0.1.19" + _EXE)
 import os
 
 def check_one(src: Path):

@@ -22,7 +22,7 @@
    15. chunked 流式响应（http_stream_begin/write/end）
 
 用法：
-    python3 tests/verify_http_0.1.8.py [--hi bin/hi_v0.1.18] [--hic bin/hic_v0.1.18] [-v]
+    python3 tests/verify_http_0.1.8.py [--hi bin/hi_v0.1.19] [--hic bin/hic_v0.1.19] [-v]
 """
 import argparse
 import os
@@ -537,8 +537,8 @@ def stream_test(binpath, port):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--hi", default=str(ROOT / "bin" / ("hi_v0.1.18" + (".exe" if sys.platform == "win32" else ""))))
-    ap.add_argument("--hic", default=str(ROOT / "bin" / ("hic_v0.1.18" + (".exe" if sys.platform == "win32" else ""))))
+    ap.add_argument("--hi", default=str(ROOT / "bin" / ("hi_v0.1.19" + (".exe" if sys.platform == "win32" else ""))))
+    ap.add_argument("--hic", default=str(ROOT / "bin" / ("hic_v0.1.19" + (".exe" if sys.platform == "win32" else ""))))
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
 

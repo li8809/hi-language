@@ -58,6 +58,8 @@ pub struct CodeGen<'ctx> {
     printf_fn: FunctionValue<'ctx>,
     malloc_fn: FunctionValue<'ctx>,
     free_fn: FunctionValue<'ctx>,
+    /// 0.1.19 BUG-005: argv(i) 返回独立副本用 strdup
+    strdup_fn: FunctionValue<'ctx>,
     /// 列表运行时类型 {data: ptr, len: i64, cap: i64}，全模块共享同一实例
     list_ty: StructType<'ctx>,
     /// pthread_create: i32(ptr, ptr, ptr, ptr)
@@ -109,6 +111,8 @@ impl<'ctx> CodeGen<'ctx> {
         let malloc_fn = module.add_function("malloc", malloc_type, None);
         let free_type = context.void_type().fn_type(&[i8_ptr.into()], false);
         let free_fn = module.add_function("free", free_type, None);
+        let strdup_type = i8_ptr.fn_type(&[i8_ptr.into()], false);
+        let strdup_fn = module.add_function("strdup", strdup_type, None);
 
         // 原子计数基础设施：全局 [1024 x i64] 槽数组 + 分配计数器。
         // 二者均为模块级全局，跨线程共享；句柄即槽索引（i64 标量）。
@@ -302,6 +306,7 @@ impl<'ctx> CodeGen<'ctx> {
             printf_fn,
             malloc_fn,
             free_fn,
+            strdup_fn,
             list_ty,
             pthread_create_fn,
             pthread_join_fn,
@@ -2607,8 +2612,11 @@ impl<'ctx> CodeGen<'ctx> {
             let zero = self.context.i64_type().const_zero();
             let safe_idx = self.builder.build_select(in_range, idx, zero, "argv.safeidx").unwrap().into_int_value();
             let slot = unsafe { self.gep_elem(self.context.i8_type().ptr_type(addr()).into(), argv, safe_idx, "argv.slot")? };
-            let s = self.builder.build_load(self.context.i8_type().ptr_type(addr()), slot, "argv.s").unwrap();
-            return Ok(s);
+            let s = self.builder.build_load(self.context.i8_type().ptr_type(addr()), slot, "argv.s").unwrap().into_pointer_value();
+            // 0.1.19 BUG-005: 返回独立副本，避免指向 C argv 共享缓冲区被后续调用覆盖
+            let dup = self.builder.build_call(self.strdup_fn, &[s.into()], "argv.dup").unwrap()
+                .try_as_basic_value().left().unwrap().into_pointer_value();
+            return Ok(dup.into());
         }
         if name == "exit" {
             let code = self.gen_expr(&args[0])?.into_int_value();

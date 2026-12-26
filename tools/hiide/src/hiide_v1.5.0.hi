@@ -2,7 +2,7 @@
 # 1.5.0 新增：多步撤销栈 undo（50 步环形快照，跨 open 会话保留）、整词重命名 rename <old> <new>
 #             （跳过注释与字符串字面量，常量时间缓冲预算两遍扫描）、源码格式化 fmt（行首 Tab 转 4 空格 + 去行尾空白）；
 #             关键字高亮对齐 0.1.16 词法表（补 match/case/enum/True/False/extern/spawn 等，去 pass）；
-#             编译器自动探测优先 hi_v0.1.18 / hic_v0.1.18。
+#             编译器自动探测优先 hi_v0.1.19 / hic_v0.1.19。
 # 特性：文件浏览/打开、按行编辑（替换/插入/删除）、查找/工作区检索、符号列表、
 #       文件统计、语法高亮、补全、语法检查、编译、运行、错误日志展示
 # 路径解析优先级：命令行参数 > HI_STDLIB/HI 环境变量 > bundled bin/ > PATH
@@ -1087,7 +1087,7 @@ def main():
     stdlib = "stdlib"
     current = _log_path("hiide_untitled_v1.1.hi")
 
-    # 1) PATH 默认（hi / hic）；2) 随包编译器探测：优先 hi_v0.1.18 / hic_v0.1.18，回退通用名
+    # 1) PATH 默认（hi / hic）；2) 随包编译器探测：优先 hi_v0.1.19 / hic_v0.1.19，回退通用名
     exe0 = argv(0)
     exedir = path_dirname(clone(exe0))
     if str_ends_with(clone(exe0), ".exe") == true:
@@ -1096,36 +1096,36 @@ def main():
             hipath = path_join(clone(exedir), "bin/hi.exe")
         if _exists_exec(path_join(clone(exedir), "bin/hic.exe")):
             hicpath = path_join(clone(exedir), "bin/hic.exe")
-        if _exists_exec(path_join(clone(exedir), "hi_v0.1.18.exe")):
-            hipath = path_join(clone(exedir), "hi_v0.1.18.exe")
-        if _exists_exec(path_join(clone(exedir), "hic_v0.1.18.exe")):
-            hicpath = path_join(clone(exedir), "hic_v0.1.18.exe")
-        if _exists_exec(path_join(clone(exedir), "bin/hi_v0.1.18.exe")):
-            hipath = path_join(clone(exedir), "bin/hi_v0.1.18.exe")
-        if _exists_exec(path_join(clone(exedir), "bin/hic_v0.1.18.exe")):
-            hicpath = path_join(clone(exedir), "bin/hic_v0.1.18.exe")
-        if _exists_exec(path_join(path_join(clone(exedir), ".."), "bin/hi_v0.1.18.exe")):
-            hipath = path_join(path_join(clone(exedir), ".."), "bin/hi_v0.1.18.exe")
-        if _exists_exec(path_join(path_join(clone(exedir), ".."), "bin/hic_v0.1.18.exe")):
-            hicpath = path_join(path_join(clone(exedir), ".."), "bin/hic_v0.1.18.exe")
+        if _exists_exec(path_join(clone(exedir), "hi_v0.1.19.exe")):
+            hipath = path_join(clone(exedir), "hi_v0.1.19.exe")
+        if _exists_exec(path_join(clone(exedir), "hic_v0.1.19.exe")):
+            hicpath = path_join(clone(exedir), "hic_v0.1.19.exe")
+        if _exists_exec(path_join(clone(exedir), "bin/hi_v0.1.19.exe")):
+            hipath = path_join(clone(exedir), "bin/hi_v0.1.19.exe")
+        if _exists_exec(path_join(clone(exedir), "bin/hic_v0.1.19.exe")):
+            hicpath = path_join(clone(exedir), "bin/hic_v0.1.19.exe")
+        if _exists_exec(path_join(path_join(clone(exedir), ".."), "bin/hi_v0.1.19.exe")):
+            hipath = path_join(path_join(clone(exedir), ".."), "bin/hi_v0.1.19.exe")
+        if _exists_exec(path_join(path_join(clone(exedir), ".."), "bin/hic_v0.1.19.exe")):
+            hicpath = path_join(path_join(clone(exedir), ".."), "bin/hic_v0.1.19.exe")
     else:
-        # Linux / macOS：无后缀 ELF，优先 hi_v0.1.18 / hic_v0.1.18
+        # Linux / macOS：无后缀 ELF，优先 hi_v0.1.19 / hic_v0.1.19
         if _exists_exec(path_join(clone(exedir), "hi")):
             hipath = path_join(clone(exedir), "hi")
         if _exists_exec(path_join(clone(exedir), "hic")):
             hicpath = path_join(clone(exedir), "hic")
-        if _exists_exec(path_join(clone(exedir), "hi_v0.1.18")):
-            hipath = path_join(clone(exedir), "hi_v0.1.18")
-        if _exists_exec(path_join(clone(exedir), "hic_v0.1.18")):
-            hicpath = path_join(clone(exedir), "hic_v0.1.18")
-        if _exists_exec(path_join(clone(exedir), "bin/hi_v0.1.18")):
-            hipath = path_join(clone(exedir), "bin/hi_v0.1.18")
-        if _exists_exec(path_join(clone(exedir), "bin/hic_v0.1.18")):
-            hicpath = path_join(clone(exedir), "bin/hic_v0.1.18")
-        if _exists_exec(path_join(path_join(clone(exedir), ".."), "bin/hi_v0.1.18")):
-            hipath = path_join(path_join(clone(exedir), ".."), "bin/hi_v0.1.18")
-        if _exists_exec(path_join(path_join(clone(exedir), ".."), "bin/hic_v0.1.18")):
-            hicpath = path_join(path_join(clone(exedir), ".."), "bin/hic_v0.1.18")
+        if _exists_exec(path_join(clone(exedir), "hi_v0.1.19")):
+            hipath = path_join(clone(exedir), "hi_v0.1.19")
+        if _exists_exec(path_join(clone(exedir), "hic_v0.1.19")):
+            hicpath = path_join(clone(exedir), "hic_v0.1.19")
+        if _exists_exec(path_join(clone(exedir), "bin/hi_v0.1.19")):
+            hipath = path_join(clone(exedir), "bin/hi_v0.1.19")
+        if _exists_exec(path_join(clone(exedir), "bin/hic_v0.1.19")):
+            hicpath = path_join(clone(exedir), "bin/hic_v0.1.19")
+        if _exists_exec(path_join(path_join(clone(exedir), ".."), "bin/hi_v0.1.19")):
+            hipath = path_join(path_join(clone(exedir), ".."), "bin/hi_v0.1.19")
+        if _exists_exec(path_join(path_join(clone(exedir), ".."), "bin/hic_v0.1.19")):
+            hicpath = path_join(path_join(clone(exedir), ".."), "bin/hic_v0.1.19")
     if _exists_dir(path_join(clone(exedir), "stdlib")):
         stdlib = path_join(clone(exedir), "stdlib")
 

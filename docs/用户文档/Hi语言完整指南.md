@@ -1,7 +1,7 @@
 # Hi 语言完整使用指南
 
-> 版本 **0.1.18**（2026-12-25；Linux 0.1.18 ELF 与 Windows 0.1.18 PE64 预编译产物均已随包附带）· 静态编译 · Python 风格语法 · C 级原生速度 · 传参借用 + 作用域释放
-> 双编译器（Rust `hi` + Hi 自写 `hic`）逐字一致 · **57 模块**标准库 · 纯 Hi 工具链（HiIDE 1.5.0 / hip 2.2.0 / HiStudio 0.1.6）
+> 版本 **0.1.19**（2026-12-26；Linux 0.1.19 ELF 随包，Windows PE64 随包仍为 0.1.18，待 Windows 环境重建）· 静态编译 · Python 风格语法 · C 级原生速度 · 传参借用 + 作用域释放
+> 双编译器（Rust `hi` + Hi 自写 `hic`）逐字一致 · **57 模块**标准库 · 纯 Hi 工具链（HiIDE 1.5.0 / hip 2.4.1 / HiStudio 0.1.6）
 >
 > 读完本文，你就能独立使用 Hi 编写、编译、调试程序。
 > 内容涵盖：安装与编译、词法与语法规则、类型系统、所有权与内存、
@@ -15,7 +15,7 @@
 > **0.1.17 新增**：标准库 51 → 57 模块（`base32` / `fnmatch` / `fractions` / `calendar` / `difflib` / `primes`）；
 > 双端支持 `0b/0o/0x` 与 `_` 数字分隔、`.5` 与科学计数法、单引号字符串、复合位运算 `<<= >>= &= |= ^=`、`str += str`、
 > 负数算术右移、`**` 返回 `float`、int→float 自动转换；修复下划线结构体字段、K11 副作用重复、`[str]` `list_new` 初始化等。
-> **0.1.18 新增**：`range` 1/2/3 参（含负步长）双端一致；二维嵌套列表 `[[T]]` 常用读写与 `len(a[i])` 双端收敛；
+> **0.1.19 新增**：`range` 1/2/3 参（含负步长）双端一致；二维嵌套列表 `[[T]]` 常用读写与 `len(a[i])` 双端收敛；
 > 块级词法作用域与未定义变量双端一致检查（E15）；结构体列表字段借用实参深拷贝快照（K10 修复）；字符串字面量绑定可写副本与常量下标越界编译期检查。
 > 变更全文见仓库根 [`CHANGELOG.md`](../../CHANGELOG.md)。
 
@@ -56,7 +56,7 @@ Hi 是一门静态编译语言，设计目标是三者兼顾：
 
 ### 1.2 安装与构建编译器
 
-Hi 编译器用 Rust 编写，依赖 LLVM 18。**`bin/` 无后缀文件为当前 0.1.18 Linux x86-64 ELF 预编译产物**（`hi_v0.1.18` / `hic_v0.1.18` / `hic_v0.1.18_body` 及当前 IDE/工具）；**Windows `.exe` 为同版本 0.1.18 PE64**（`hi_v0.1.18.exe`、`hic_v0.1.18.exe`、`hic_v0.1.18_body.exe`、`hip_v2.2.0_hi/hic.exe`、`hiide_v1.5.0_hi/hic.exe`、`histudio_v0.1.6.exe`，已随包附带）。下方重建命令保留用于源码复现或自行构建。
+Hi 编译器用 Rust 编写，依赖 LLVM 18。**`bin/` 无后缀文件为当前 0.1.19 Linux x86-64 ELF 预编译产物**（`hi_v0.1.19` / `hic_v0.1.19` / `hic_v0.1.19_body` 及当前 IDE/工具）；**Windows `.exe` 随包仍为 0.1.18 PE64**（`hi_v0.1.18.exe`、`hic_v0.1.18.exe`、`hic_v0.1.18_body.exe`、`hip_v2.2.0_hi/hic.exe`、`hiide_v1.5.0_hi/hic.exe`、`histudio_v0.1.6.exe`，待 Windows 环境重建为 0.1.19）。下方重建命令保留用于源码复现或自行构建。
 
 **运行前提**：`hi` / `hic` 编译用户程序时调用 `clang.exe` 链接。Windows 下需：
 - LLVM 18 完整包（含 `clang.exe` 与静态库），其 `bin` 目录加入 `PATH`；
@@ -76,12 +76,12 @@ set HI_STDLIB=%CD%\stdlib
 :: 1) 生产编译器 hi 与 hic 启动器
 cd compiler\hi-rust && cargo build --release && cd ..\..
 cd compiler\hic-launcher && cargo build --release && cd ..\..
-copy /Y compiler\hi-rust\target\release\hi.exe     bin\hi_v0.1.18.exe
-copy /Y compiler\hic-launcher\target\release\hic.exe bin\hic_v0.1.18.exe
+copy /Y compiler\hi-rust\target\release\hi.exe     bin\hi_v0.1.19.exe
+copy /Y compiler\hic-launcher\target\release\hic.exe bin\hic_v0.1.19.exe
 copy /Y runtime\win32_compat.c runtime\win32_curl.c runtime\hi_shim.c bin\
 
 :: 2) hic 自举本体（Hi 编写）
-bin\hi_v0.1.18.exe build compiler\hic\hic_llvm_v1.9.30_修复版.hi -o bin\hic_v0.1.18_body.exe
+bin\hi_v0.1.19.exe build compiler\hic\hic_llvm_v1.9.30_修复版.hi -o bin\hic_v0.1.19_body.exe
 ```
 
 Linux/macOS 从源码重建：
@@ -92,10 +92,10 @@ sudo apt install llvm-18-dev libpolly-18-dev clang
 export HI_STDLIB=$PWD/stdlib
 cd compiler/hi-rust && cargo build --release && cd ../..
 cd compiler/hic-launcher && cargo build --release && cd ../..
-cp compiler/hi-rust/target/release/hi        bin/hi_v0.1.18
-cp compiler/hic-launcher/target/release/hic  bin/hic_v0.1.18
-HI_STDLIB=$PWD/stdlib bin/hi_v0.1.18 build compiler/hic/hic_llvm_v1.9.30_修复版.hi -o bin/hic_v0.1.18_body
-# 仓库 bin/ 已随包提供 0.1.18 Linux 预编译 ELF；以上为从源码重建步骤
+cp compiler/hi-rust/target/release/hi        bin/hi_v0.1.19
+cp compiler/hic-launcher/target/release/hic  bin/hic_v0.1.19
+HI_STDLIB=$PWD/stdlib bin/hi_v0.1.19 build compiler/hic/hic_llvm_v1.9.30_修复版.hi -o bin/hic_v0.1.19_body
+# 仓库 bin/ 已随包提供 0.1.19 Linux 预编译 ELF；以上为从源码重建步骤
 ```
 
 国内用户可配置 crates.io 镜像（如中科大源）加速依赖下载：
@@ -118,7 +118,7 @@ def main():
     print("Hello, Hi!")
 ```
 
-编译并运行（Windows 下 `hi` 即 `bin\hi_v0.1.18.exe`；在仓库根目录运行，或用 `HI_STDLIB` 指定标准库）：
+编译并运行（Windows 下 `hi` 即 `bin\hi_v0.1.18.exe`，重建后为 `hi_v0.1.19.exe`；在仓库根目录运行，或用 `HI_STDLIB` 指定标准库）：
 
 ```bat
 bin\hi_v0.1.18.exe build hello.hi -o hello.exe   :: 生成可执行文件 hello.exe
@@ -186,7 +186,7 @@ Windows 下手接 `clang` 需附带兼容层与系统库（编译器会自动附
 bin\hic_v0.1.18.exe run main.hi    :: Hi 自举编译器，输出应与 hi 逐字一致
 ```
 
-Linux/macOS：`./bin/hic_v0.1.18 run main.hi`。
+Linux/macOS：`./bin/hic_v0.1.19 run main.hi`。
 
 ### 1.5 一个更完整的例子
 
@@ -200,14 +200,14 @@ def main():
     print(fib(30))             # 输出 832040，原生速度
 ```
 
-### 1.6 Windows 平台说明（0.1.14 原生适配，0.1.18 MSVC 源码重建）
+### 1.6 Windows 平台说明（0.1.14 原生适配，0.1.19 MSVC 源码重建）
 
 - **目标平台**：`x86_64-pc-windows-msvc`（MSVC ABI），产物为 PE64 可执行文件；链接需要 LLVM 18 的 `clang.exe` 与 MSVC 链接器 `link.exe`（VS Build Tools / Windows SDK，`clang.exe` 自动调用），系统库 `-lws2_32 -lwinhttp -ladvapi32 -luser32` 由编译器自动附带。
 - **兼容层（编译器自动附带，无需用户操作）**：`runtime/win32_compat.c` 提供 pthread、`usleep`、POSIX socket（`accept` 超时用 `select` 实现）、`signal` → 控制台事件、`/tmp` → `C:\tmp`、`open` 标志翻译、宽字符文件 API（UTF-8 与 ANSI/GBK 双编码）；`runtime/win32_curl.c` 用 WinHTTP 实现 `net_get`/`net_post`；`runtime/hi_shim.c` 提供 `env` / `dir` / `io` / `toml` / `hip` / `HiIDE` 需要的目录、进程、zip、sha256 能力，标准库与工具不再依赖 `sh`。
 - **中文路径**：源码字面量（UTF-8）与命令行 `argv` 传参（中文系统为 GBK）都能正确打开文件；`/tmp/...` 自动映射到 `C:\tmp\...`（`HI_WIN_TMP` 可覆盖）。
 - **优雅退出**：`http_server_stop()` 或控制台 `Ctrl+C` / `CTRL_BREAK_EVENT` 触发（`TerminateProcess` 不会投递 `SIGTERM`）。
 - **交叉编译**：在 Windows 宿主上 `build --target aarch64-linux-android --emit-obj` 可产出 ELF / Mach-O 目标文件；完整链接仍需 NDK / Xcode SDK。
-- **预编译产物**（`bin/`，当前 0.1.18）：Linux 无后缀含 **0.1.18**（`hi_v0.1.18`、`hic_v0.1.18`、`hic_v0.1.18_body`）与当前独立工具/IDE（`hip_v2.2.0_hi/hic`、`hiide_v1.5.0_hi/hic`、`histudio_v0.1.6`）；Windows `.exe` 为同版本 **0.1.18 PE64**（`hi_v0.1.18.exe`、`hic_v0.1.18.exe`、`hic_v0.1.18_body.exe`、`hip_v2.2.0_hi/hic.exe`、`hiide_v1.5.0_hi/hic.exe`、`histudio_v0.1.6.exe`，已随包附带）；如需自行重建见本节命令与 `Windows适配说明.md` §1。
+- **预编译产物**（`bin/`，当前 0.1.19）：Linux 无后缀含 **0.1.19**（`hi_v0.1.19`、`hic_v0.1.19`、`hic_v0.1.19_body`）与当前独立工具/IDE（`hip_v2.4.1_hi/hic`、`hiide_v1.5.0_hi/hic`、`histudio_v0.1.6`）；Windows `.exe` 随包为 **0.1.18 PE64**（`hi_v0.1.18.exe`、`hic_v0.1.18.exe`、`hic_v0.1.18_body.exe`、`hip_v2.2.0_hi/hic.exe`、`hiide_v1.5.0_hi/hic.exe`、`histudio_v0.1.6.exe`，待 Windows 环境重建为 0.1.19）；如需自行重建见本节命令与 `Windows适配说明.md` §1。
 - 完整构建环境、产物清单与限制见 [`Windows适配说明.md`](../../Windows适配说明.md)。
 
 ---
@@ -402,9 +402,9 @@ for n in nums:
 
 for i in range(10):            # 0..9（双端支持 range(n)）
     print(i)
-for i in range(2, 6):          # 2,3,4,5（0.1.18 起双端支持 2 参）
+for i in range(2, 6):          # 2,3,4,5（0.1.19 起双端支持 2 参）
     print(i)
-for i in range(10, 0, -2):     # 10,8,6,4,2（0.1.18 起双端支持 3 参与负步长）
+for i in range(10, 0, -2):     # 10,8,6,4,2（0.1.19 起双端支持 3 参与负步长）
     print(i)
 # range 参数个数须为 1~3 个：range() 或 4 个参数会在双端编译报错
 ```
@@ -444,7 +444,7 @@ buf[0] = 7
 
 - 下标从 0 开始；`hi` 越界访问在运行期报 `[Hi 运行时错误] 列表下标越界` 并退出，`hic` 对常量越界在编译期报 E13、非常量越界由运行时守卫处理。
 - `list_new(n)` 对 `[int]`/`[float]` 清零；0.1.17 起 `[str]` 初始化为空串（`""`），`[bool]` 列表打印元素为 `True`/`False`。
-- **二维嵌套数组**：`[[T]]` 的行取值、`len(a[i])`、`a[i][j]` 读写与常见函数返回在 0.1.18 已双端对齐（原 9 个差分用例全部收敛）。建议直接使用单下标 `len(a[i])` 与标准 `a[i][j]` 读写写法；复杂多维场景也可用一维数组加行偏移 `r * cols + c` 表示矩阵。
+- **二维嵌套数组**：`[[T]]` 的行取值、`len(a[i])`、`a[i][j]` 读写与常见函数返回在 0.1.19 已双端对齐（原 9 个差分用例全部收敛）。建议直接使用单下标 `len(a[i])` 与标准 `a[i][j]` 读写写法；复杂多维场景也可用一维数组加行偏移 `r * cols + c` 表示矩阵。
 - 固定数组 `[T; N]` 长度是类型的一部分；列表 `[T]` 长度运行时可变语义（通过 `list_new` 预分配）。
 - 数组名可以数字结尾（`xs0` / `arr1` 均可正常下标读写；0.1.5 修复了此前末字符必须是字母的识别缺陷）。
 
@@ -608,7 +608,7 @@ free_str(s)        # 释放动态分配的字符串
 | `print(a, b, ...)` | `(any...) -> void` | 打印，参数间空格分隔，末尾换行 |
 | `println(a, ...)` | `(any...) -> void` | 同 `print` |
 | `len(x)` | `(str\|[T]\|[T;N]) -> int` | 字符串/列表/数组长度 |
-| `range` | `(stop)` / `(start, stop)` / `(start, stop, step)` | 生成整数范围列表，支持 1/2/3 参与正负步长（0.1.18 起双端一致） |
+| `range` | `(stop)` / `(start, stop)` / `(start, stop, step)` | 生成整数范围列表，支持 1/2/3 参与正负步长（0.1.19 起双端一致） |
 | `clone(x)` | `T -> T` | 深拷贝，所有权逃逸出口 |
 | `i32(x)` | `float -> int` | 浮点转整数（截断） |
 | `f64(x)` | `int -> float` | 整数转浮点 |
@@ -1178,8 +1178,8 @@ def main():
 ```
 
 ```bash
-HI_STDLIB=stdlib ./bin/hi_v0.1.18 web build examples/web_todo.hi -o dist_todo
-./bin/hic_v0.1.18                  web build examples/web_todo.hi -o dist_todo_hic
+HI_STDLIB=stdlib ./bin/hi_v0.1.19 web build examples/web_todo.hi -o dist_todo
+./bin/hic_v0.1.19                  web build examples/web_todo.hi -o dist_todo_hic
 python3 -m http.server -d dist_todo 8080     # 浏览器打开，页面模板取自 web_todo.html
 ```
 
@@ -1217,9 +1217,9 @@ def main():
 
 ```bash
 # 构建 APP 包（manifest.json + Web 产物）并运行（双端均可）
-HI_STDLIB=stdlib ./bin/hi_v0.1.18 app build examples/app_notes.hi -o dist_notes --name "Hi Notes"
-./bin/hi_v0.1.18 app run dist_notes --no-open       # 打印 HI_APP_URL=http://127.0.0.1:<port>/
-./bin/hic_v0.1.18   app run examples/app_notes.hi --no-open
+HI_STDLIB=stdlib ./bin/hi_v0.1.19 app build examples/app_notes.hi -o dist_notes --name "Hi Notes"
+./bin/hi_v0.1.19 app run dist_notes --no-open       # 打印 HI_APP_URL=http://127.0.0.1:<port>/
+./bin/hic_v0.1.19   app run examples/app_notes.hi --no-open
 ```
 
 | 类别 | 函数 |
@@ -1241,15 +1241,15 @@ HI_STDLIB=stdlib ./bin/hi_v0.1.18 app build examples/app_notes.hi -o dist_notes 
 
 ```bash
 # 只生成目标文件（无需 ndk/ios sdk，可在 Linux 上完成）
-HI_STDLIB=stdlib ./bin/hi_v0.1.18 build hello.hi --target aarch64-linux-android --emit-obj -o hello_android.o
-HI_STDLIB=stdlib ./bin/hi_v0.1.18 build hello.hi --target arm64-apple-ios --emit-obj -o hello_ios.o
+HI_STDLIB=stdlib ./bin/hi_v0.1.19 build hello.hi --target aarch64-linux-android --emit-obj -o hello_android.o
+HI_STDLIB=stdlib ./bin/hi_v0.1.19 build hello.hi --target arm64-apple-ios --emit-obj -o hello_ios.o
 
 # 有 NDK / Xcode SDK 时直接链接可执行文件（ANDROID_NDK_HOME 自动探测 sysroot）
-ANDROID_NDK_HOME=/opt/android-ndk ./bin/hi_v0.1.18 build server.hi --target aarch64-linux-android -o server_android
+ANDROID_NDK_HOME=/opt/android-ndk ./bin/hi_v0.1.19 build server.hi --target aarch64-linux-android -o server_android
 
 # 生成 Android / iOS 宿主工程（Web 应用包不变，自动追加宿主目录）
-HI_STDLIB=stdlib ./bin/hi_v0.1.18 app build examples/app_notes.hi --target android -o dist_notes
-HI_STDLIB=stdlib ./bin/hic_v0.1.18   app build examples/app_notes.hi --target ios -o dist_ios
+HI_STDLIB=stdlib ./bin/hi_v0.1.19 app build examples/app_notes.hi --target android -o dist_notes
+HI_STDLIB=stdlib ./bin/hic_v0.1.19   app build examples/app_notes.hi --target ios -o dist_ios
 cd dist_notes/android && gradle assembleDebug      # 需 JDK 17+ / Android SDK
 cd dist_ios/ios && xcodebuild -project HiApp.xcodeproj -scheme HiApp -sdk iphoneos build
 ```
@@ -1281,7 +1281,7 @@ use "args"    # args_count/args_flag/args_opt/args_opt_int/args_pos/args_pos_all
 - 编译器修复：K12 返回 `[str]`、K13 一元正负号、K14 数组重赋值后 `len`、K15/K15b `while` 条件短路展开
   （3+ 操作数判定变量与 `expand_shortcircuit` 前移）、K17 `clone([T])` 深拷贝、`exit`/main 返回码、
   `io.file_exists` 双端一致。
-- 工具链：`hip` 2.2.0（依赖递归安装 + `hip.lock` + `--frozen` + `pack`/`verify` + `versions`/`pin`/`active`/`outdated`）、HiIDE 1.5.0（优先探测 0.1.18 编译器）、HiStudio 0.1.6（优先探测 0.1.18 编译器）。
+- 工具链：`hip` 2.2.0（依赖递归安装 + `hip.lock` + `--frozen` + `pack`/`verify` + `versions`/`pin`/`active`/`outdated`）、HiIDE 1.5.0（优先探测 0.1.19 编译器）、HiStudio 0.1.6（优先探测 0.1.19 编译器）。
 
 ### 7.25 0.1.15 修复（结构体列表 / 枚举 match / 嵌套列表 / 尾随逗号）
 
@@ -1456,10 +1456,32 @@ hi --help  /  hi -h             显示帮助
 - `HI_TMPDIR`：`hi run` 临时可执行文件目录；`HI_LINKER` / `HI_LINK_FLAGS`：链接器定制。
 - `CLANG`：`web build` 调用的 clang（默认 `clang`，需支持 `wasm32-unknown-unknown`）；`NODE`：`web run` 调用的 Node.js（默认 `node`）。
 
-> **Windows 说明**：随包附带（亦可按构建命令从零重建）的 `bin\` PE 产物（0.1.18）：`hi_v0.1.18.exe`（`hi`）、`hic_v0.1.18.exe`（`hic` 启动器，子命令 `build/run/ir/check/web/app` 与 `hi` 对齐）、`hic_v0.1.18_body.exe`（适用于直接链接 IR 的 hic 本体）、`hip_v2.2.0_hi.exe` / `hip_v2.2.0_hic.exe`（hip 2.2.0）、`hiide_v1.5.0_hi.exe` / `hiide_v1.5.0_hic.exe`（HiIDE 1.5.0）、`histudio_v0.1.6.exe`（HiStudio 0.1.6）。`build` 未显式给 `-o` 时 Windows 自动补 `.exe`；`HI_STDLIB` 多目录在 Windows 用 `;` 分隔；`/tmp/...` 路径自动映射到 `C:\tmp\...`。
+> **Windows 说明**：随包附带的 `bin\` PE 产物（0.1.18，需在 Windows 环境重建为 0.1.19）：`hi_v0.1.18.exe`（`hi`）、`hic_v0.1.18.exe`（`hic` 启动器，子命令 `build/run/ir/check/web/app` 与 `hi` 对齐）、`hic_v0.1.18_body.exe`（适用于直接链接 IR 的 hic 本体）、`hip_v2.2.0_hi.exe` / `hip_v2.2.0_hic.exe`（hip 2.2.0）、`hiide_v1.5.0_hi.exe` / `hiide_v1.5.0_hic.exe`（HiIDE 1.5.0）、`histudio_v0.1.6.exe`（HiStudio 0.1.6）。`build` 未显式给 `-o` 时 Windows 自动补 `.exe`；`HI_STDLIB` 多目录在 Windows 用 `;` 分隔；`/tmp/...` 路径自动映射到 `C:\tmp\...`。
 
 > 模块解析基于**源文件所在目录**。因此从任意目录运行 `hi build /path/foo.hi` 都能正确找到
 > 与 `foo.hi` 同目录的 `use` 模块。
+
+### 10.1 用 hip 从官网安装软件包（hip 2.4.1）
+
+官网域名 **hi.hitools.org**，默认仓库索引 `https://hi.hitools.org/api/packages`：
+
+```bash
+bin/hip_v2.4.1_hi install greet            # 按包名（或 greet@0.1.0 / greet@^0.1.0）联网安装
+bin/hip_v2.4.1_hi search greet --remote    # 搜索仓库包
+export HI_STDLIB="$(bin/hip_v2.4.1_hi paths):./stdlib"
+bin/hi_v0.1.19 run app.hi
+```
+
+站点上的包分两种形态，索引以 `installMode` 明确区分：
+
+- **站点有源码**（`site-code`，`hasCodeOnSite=true`）：标准库与部分第三方库的完整代码就在本站，
+  hip 直接按站内 `url`（zip / tar.gz / 单 `.hi`）或 `siteFiles` 多文件清单取回完整代码，并校验 SHA-256；
+- **站点仅有记录**（`source-link`，`hasCodeOnSite=false`，代码不在本站）：本站只收录元数据与外部 `source` 源码链接，
+  hip 先从 `/api/packages` 取包数据，再按 `source`（源码归档 / git 仓库 / 单 `.hi`）取得完整代码。
+
+两类安装都会自动包装为合法 hip 包、递归安装依赖并写 `hip.lock`；`--offline` 禁用联网，
+`--index` / `HIP_INDEX` / `hip config index <url>` 可切换仓库。网站也支持公众申请添加包数据与管理后台审核，
+详见 [`../技术文档/hip包管理指南.md`](../技术文档/hip包管理指南.md) §3。
 
 ---
 
@@ -1625,7 +1647,7 @@ def main():
 | enum | `enum Color:` + `Color.red`，双端一致 |
 | 并发 | `spawn` / `join` / `atomic_*` / `parallel for`；`spawn` 参数支持标量 / `str` / `[T]` / `struct` 按值拷贝（0.2 #11） |
 | 标准库 | **57 模块**，`stdlib/` 单一副本（0.1.16 增 url/ini/deque/bisect/text/hmac，0.1.17 增 base32/fnmatch/fractions/calendar/difflib/primes）；0.1.6 新增 base64/sha256/utf8/format/toml，0.1.7 扩充 json 序列化与 canvas 点阵文字，0.2 #12 新增 http，0.1.10 新增 dom/ui，0.1.11 新增 app，0.1.14 新增 set/heap/date/log/args 并扩充 math/string/list/stats/json/csv |
-| 工具链 | HiIDE 1.5.0（纯 Hi）、hip 2.2.0（纯 Hi 包管理）、HiStudio 0.1.6（Rust GUI IDE）（独立编号，不随编译器联动） |
+| 工具链 | HiIDE 1.5.0（纯 Hi）、hip 2.4.1（纯 Hi 包管理）、HiStudio 0.1.6（Rust GUI IDE）（独立编号，不随编译器联动） |
 | Result | `Result<T, E>` / `?` 错误传播 / `ok` / `err` / `unwrap_*`（0.2 #10） |
 | 闭包 | `fn(T) -> R` 函数值 / lambda / 按值捕获 / 间接调用（0.2 #9） |
 | HTTP | `stdlib/http.hi`：HTTP/1.1 解析 / 路由 / 中间件 / 响应 / 线程池 / 优雅退出（0.2 #12） |
@@ -1637,11 +1659,11 @@ def main():
 | 工具链（0.1.14） | `hip` 2.2.0（递归依赖 / hip.lock / `--frozen` / pack+verify / `versions`/`pin`/`active`/`outdated`）、HiIDE 1.4.0、HiStudio 0.1.4 |
 | Windows 适配（0.1.14） | ✅ 原生 Windows x64（MSVC ABI）：`win32_compat.c` / `win32_curl.c` / `hi_shim.c` 兼容层与垫片，`hi` / `hic` 双端构建，17/17 回归通过 |
 | 0.1.15 修复 | 结构体列表 `[S]` 一等化、`hi` 枚举 `match` 类型误报、`hic` 尾随逗号、`[[T]]` 嵌套列表；`0x` 十六进制字面量、跨行列表 |
-| 0.1.15 配套 | HiStudio 0.1.5（默认编译器 0.1.15）、HiIDE 1.4.1（随包探测 0.1.15）、字节码链 0.1.15 复验 A == B（md5 `75c23f0a…`，206,972 B）；0.1.15 Windows PE64 当轮补建，当前包仅随带 0.1.18 `.exe` |
+| 0.1.15 配套 | HiStudio 0.1.5（默认编译器 0.1.15）、HiIDE 1.4.1（随包探测 0.1.15）、字节码链 0.1.15 复验 A == B（md5 `75c23f0a…`，206,972 B）；0.1.15 Windows PE64 当轮补建，当前包仅随带 0.1.19 `.exe` |
 | 0.1.16 修复 | `match` 多分支/嵌套/多模式/自适应缩进重写；闭包 `fn (` 空格归一化修复 E10；`True`/`False` 别名；`print` 拒绝直接打印列表/结构体防乱码 |
 | 0.1.17 修复 | 词法 `0b/0o/_`/`.5`/科学计数/单引号双端统一；复合位运算与 `str += str`；`ashr` 负数右移；`**` 返回 float；int→float 提升；`[str]` list_new 空串、`[bool]` True/False；下划线字段、K11 副作用、函数尾循环；切片/三元/字符串下标双端拒绝 |
-| 0.1.18 修复与收敛 | 0.1.17 剩余 15 项双端差分（`tests/remaining_diff_0.1.17/`）与 `range` 2/3 参差异全部收敛（15/15 一致）；K10 转为 fixed（K1~K10 全 fixed）；E15 块级作用域双端对齐；常量下标越界双端编译期拒绝。当前无已知未收敛的常规双端差分 |
-| 自举 | A→B→C→D，B==C==D，IR md5 `37d51f91db677b905029b24b63cc5ff8`（0.1.18 固定点，6,214,812 B）；字节码链 0.1.18 实测 A==B md5 `75c23f0a735a4edc79290a40f48fa175` |
+| 0.1.19 修复与收敛 | 0.1.17 剩余 15 项双端差分（`tests/remaining_diff_0.1.17/`）与 `range` 2/3 参差异全部收敛（15/15 一致）；K10 转为 fixed（K1~K10 全 fixed）；E15 块级作用域双端对齐；常量下标越界双端编译期拒绝。当前无已知未收敛的常规双端差分 |
+| 自举 | A→B→C→D，B==C==D，IR md5 `37d51f91db677b905029b24b63cc5ff8`（0.1.19 固定点，6,214,812 B）；字节码链 0.1.19 实测 A==B md5 `75c23f0a735a4edc79290a40f48fa175` |
 
 **0.1.7 修复要点**：未定义函数改为编译期报错（E10）、注释行不再触发参数校验、
 `print(f(x)[0])` 下标读取正确、字符串内 `.` 不再误判 float 数组、数组字面量的字符串元素生成合法 IR。
@@ -1654,10 +1676,12 @@ def main():
 ## 16. 验证
 
 ```bash
-python3 run_all.py                            # 全部回归（20 组）
+python3 run_all.py                            # 全部回归（25 组）
 python3 tests/verify_examples.py              # 34 个示例双端逐字
 python3 tests/verify_stdlib_dual_v0.1.8.py    # 标准库 46 组
-python3 tests/verify_hip_v2.2.0.py              # hip 2.2.0 全流程（34 场景 + 13 断言）
+python3 tests/verify_hip_v2.4.1.py            # hip 2.4.1 全流程（34 场景 + 13 断言）
+python3 tests/verify_hip_two_forms_2.4.1.py   # 站点两类包形态 42/42（双端逐字一致）
+python3 tests/verify_package_requests_1.3.10.py # 包申请与审核 API 21/21
 python3 tests/verify_spawn_objects_0.1.8.py   # spawn 传对象 8/8
 python3 tests/verify_http_0.1.8.py            # HTTP 服务栈 40/40
 python3 tests/verify_wasm_0.1.9.py            # WASM 目标 22/22
@@ -1666,10 +1690,10 @@ python3 tests/verify_app_0.1.11.py            # APP 壳与原生桥 16/16（需 
 python3 tests/verify_cross_0.1.12.py          # 交叉编译与移动端宿主 25/25（需 clang、javac、node）
 python3 tests/verify_regress_0.1.14.py        # 0.1.14/0.1.15 编译器修复 13/13
 python3 tests/verify_ide_0.1.14.py            # HiIDE 1.5.0 / HiStudio 0.1.6
-python3 compiler/bytecode-chain/verify_bootstrap.py  # 字节码链 A == B（0.1.18 实测通过）
+python3 compiler/bytecode-chain/verify_bootstrap.py  # 字节码链 A == B（0.1.19 实测通过）
 python3 tests/stdlib/verify_stdlib_0.1.17.py         # 0.1.17 新增 6 模块双端 + Python 差分
 python3 tests/remaining_diff_0.1.17/run_check.py     # 验证原 15 项遗留差分已全部收敛（15/15 一致）
-python3 tests/verify_regress_0.1.18.py               # 0.1.18 回归护栏（20/20）
+python3 tests/verify_regress_0.1.19.py               # 0.1.19 回归护栏（20/20）
 python3 tests/verify_bootstrap_hic.py         # A→B→C→D 固定点
 ```
 

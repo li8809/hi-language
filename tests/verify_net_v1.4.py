@@ -16,8 +16,8 @@ BIN = HERE.parent / "bin"
 STD = HERE.parent / "stdlib"
 NET = HERE / "fixtures"
 LOG = HERE / "验证日志" / "网络验证_v1.4.log"
-HI = Path(os.environ.get("HI", str(BIN / ("hi_v0.1.18" + (".exe" if sys.platform == "win32" else "")))))
-HIC = Path(os.environ.get("HIC", str(BIN / ("hic_v0.1.18" + (".exe" if sys.platform == "win32" else "")))))
+HI = Path(os.environ.get("HI", str(BIN / ("hi_v0.1.19" + (".exe" if sys.platform == "win32" else "")))))
+HIC = Path(os.environ.get("HIC", str(BIN / ("hic_v0.1.19" + (".exe" if sys.platform == "win32" else "")))))
 SERVER = NET / "net_test_server.py"
 TEST_HI = NET / "net_dual_test_v1.4.hi"
 TEST_PY = NET / "net_dual_test_v1.4.py"

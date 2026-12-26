@@ -1,12 +1,14 @@
-# hip —— Hi 包管理器 2.2.0
+# hip —— Hi 包管理器 2.4.1
 
-> `hip` 是 Hi 的**本地包管理器**，纯 Hi 编写（`tools/hip/hip_v2.2.0.hi`，1,305 行），
+> `hip` 是 Hi 的**包管理器**，纯 Hi 编写（`tools/hip/hip_v2.4.1.hi`，1,983 行），
 > 用 `hi` 或 `hic` 都能编译，两个编译器产出的行为逐字一致。
-> 它不依赖网络与中央仓库：包就是目录，装进 `HIP_HOME/packages/<name>-<semver>/`。
+> 包就是目录，装进 `HIP_HOME/packages/<name>-<semver>/`；既支持离线目录/zip，也支持从官网类 PyPI 软件仓库联网安装。
 >
-> 2.2.0 在 2.0（建包 / 本地安装 / 卸载 / 路径 / 配置）基础上增加：
-> **依赖递归安装、锁文件 `hip.lock`、`--frozen` 校验、zip 打包与 sha256、
-> 多版本管理（`versions` / `pin` / `active` / `outdated` / `list --all`）**。
+> 2.4.1 在 2.3.0（按包名联网下载、SHA-256 校验、依赖联网解析、可配置仓库）基础上，
+> 按官网实际存在的**两种包形态**精确分流安装（默认索引 `https://hi.hitools.org/api/packages`）：
+> - **站点有源码**（`installMode = "site-code"`）：标准库及部分第三方库的完整代码就在本站，hip 直接从本站取完整代码；
+> - **站点仅有记录**（`installMode = "source-link"`，代码不在本站）：本站只存元数据与 `source` 源码链接，hip 取索引数据后再从外部源码链接获取完整代码。
+> 配套提供**后台包数据管理、公众申请添加与管理员审核**流程。
 
 ## 1. 设计原则
 
@@ -17,11 +19,11 @@
 
 ## 2. 安装与编译
 
-0.1.18 已附带双平台预编译产物：无后缀为 **Linux x86-64 ELF（0.1.18）**，`.exe` 为 **Windows x64 PE（0.1.18）**，hi / hic 各一份，直接用即可：
+0.1.19 包中 Linux 无后缀为 **x86-64 ELF（hip 2.4.1）**；Windows `.exe` 随包仍为 **0.1.18 PE（hip 2.2.0）**，需按 `Windows适配说明.md` §1 在 Windows 环境重建为 2.4.1：
 
 ```bat
-bin\hip_v2.2.0_hi.exe --version
-bin\hip_v2.2.0_hic.exe --version
+bin\hip_v2.4.1_hi.exe --version
+bin\hip_v2.4.1_hic.exe --version
 ```
 
 从源码构建（两行产物行为逐字一致）：
@@ -29,14 +31,14 @@ bin\hip_v2.2.0_hic.exe --version
 ```bat
 :: Windows（工程根目录）
 set HI_STDLIB=%CD%\stdlib
-bin\hi_v0.1.18.exe build tools\hip\hip_v2.2.0.hi -o bin\hip_v2.2.0_hi.exe
-bin\hic_v0.1.18.exe   build tools\hip\hip_v2.2.0.hi -o bin\hip_v2.2.0_hic.exe
+bin\hi_v0.1.19.exe build tools\hip\hip_v2.4.1.hi -o bin\hip_v2.4.1_hi.exe
+bin\hic_v0.1.19.exe   build tools\hip\hip_v2.4.1.hi -o bin\hip_v2.4.1_hic.exe
 ```
 
 ```bash
 # Linux / macOS
-HI_STDLIB=stdlib ./bin/hi_v0.1.18 build tools/hip/hip_v2.2.0.hi -o bin/hip_v2.2.0_hi
-./bin/hic_v0.1.18            build tools/hip/hip_v2.2.0.hi -o bin/hip_v2.2.0_hic
+HI_STDLIB=stdlib ./bin/hi_v0.1.19 build tools/hip/hip_v2.4.1.hi -o bin/hip_v2.4.1_hi
+./bin/hic_v0.1.19            build tools/hip/hip_v2.4.1.hi -o bin/hip_v2.4.1_hic
 ```
 
 `HIP_HOME` 决定包根目录，缺省 `$HOME/.hip`（Windows 为 `%USERPROFILE%\.hip`）：
@@ -55,7 +57,7 @@ export HIP_HOME=$HOME/.hip        # 默认值，可省
 |---|---|
 | `hip new <name> [dir]` | 新建包：建目录 + `hip.toml` + 入口 `<name>.hi`（默认在当前目录生成 `./<name>/`） |
 | `hip init [name] [dir]` | 只生成 `hip.toml`（目录已有清单则跳过） |
-| `hip install <dir\|zip> [--frozen] [--path <dir>]` | 安装：支持本地目录或 `.zip`；**递归安装 `[dependencies]`**；成功后写入当前目录 `hip.lock` |
+| `hip install <dir\|zip\|URL\|name[@ver]> [--frozen] [--path <dir>] [--index <url>] [--offline]` | 安装：支持本地目录、`.zip`、HTTP(S) URL 或仓库包名；**递归安装 `[dependencies]`（本机缺失时自动联网拉取）**；成功后写入当前目录 `hip.lock` |
 | `hip remove <name> [version]` | 卸载指定版本；省略 `version` 删该包全部版本 |
 | `hip list [--all]` | 列出已安装的「包名 版本」；`--all` 按包名分组显示全部版本与激活版本 |
 | `hip info <name>` | 最高版本的信息：描述、入口、清单路径、激活版本、内容哈希、依赖列表 |
@@ -75,6 +77,65 @@ export HIP_HOME=$HOME/.hip        # 默认值，可省
 
 退出码：成功 `0`；`check` 校验失败 `1`；`install` 缺清单/缺依赖/`--frozen` 校验失败 `1`；
 `verify` 哈希不一致或缺失 `1`；`pack` 缺目录/缺清单/缺 zip 命令 `1`；`pin` 版本未装 `1`；未知命令 `1`。
+
+## 3.1 联网软件仓库（类 PyPI）
+
+官网提供 `GET /api/packages`（与 `packages.html` 共用 `web/data/catalog.json`），`hip 2.4.1` 直接对接该索引：
+
+```bash
+# 安装最新版 / 精确版本 / semver 约束
+hip install greet
+hip install greet@0.1.0
+hip install greet@^0.1.0
+
+# 搜索仓库、查看当前仓库地址
+hip search greet --remote
+hip doctor
+
+# 指定仓库或禁用联网
+hip install greet --index http://127.0.0.1:18080/api/packages
+hip install greet --offline
+hip config index https://hi.hitools.org/api/packages
+```
+
+仓库地址优先级：`--index <url>` > 环境变量 `HIP_INDEX` > `$HIP_HOME/config.txt` 的 `index=` > 默认 `https://hi.hitools.org/api/packages`（官网域名 **hi.hitools.org**）。
+索引对每个版本显式返回 `installMode`（`site-code` / `source-link`）、`hasCodeOnSite`、`url`、`siteFiles`、
+`source`、`sourceType` 与 `sha256`；下载后先比对索引中的 `sha256` 再安装，不符即拒绝。
+`repo` / `homepage` 仅作参考链接，不参与模式判定；未提供 `installMode` 的旧索引按 `url` / `siteFiles` / `source` 兼容推断。
+`[dependencies]` 中的未装依赖先在本机 `--path` / `HIP_PATH` 查找，找不到时自动从同一仓库联网下载（含跨形态依赖）；`--frozen` 按 `hip.lock` 锁定版本校验，可复现安装。
+
+## 3.2 站点两种包形态与安装分流
+
+网站收录**标准库**（`stdlib.html` / `stdlib.json`，57 模块）与**第三方库**（`packages.html` / `/api/packages`），
+包在站点上存在两种形态：
+
+### 3.2.1 站点有源码（`installMode = "site-code"`，`hasCodeOnSite = true`）
+
+完整代码就在本站（标准库与部分第三方库）。索引给出 `siteFiles` 或站内 `url`，hip **只从站点服务器**取完整代码：
+
+| 站内提供形式 | 索引字段 | hip 处理 |
+|---|---|---|
+| zip / tar.gz 源码包 | `url`（相对路径或绝对 URL）+ `sha256` | 下载、校验 SHA-256、解压定位含 `hip.toml` 的包根 |
+| 单个 `.hi` 源码文件 | `url` 指向 `.hi` + `sha256` | 下载校验后自动生成 `hip.toml` 包装成合法包目录 |
+| 站内多文件清单 | `siteFiles: ["stdlib/foo/foo.hi", "stdlib/foo/hip.toml", ...]` | 逐个经 `GET /api/file?path=<相对路径>` 取回；清单不含 `hip.toml` 时按 `entry` 自动生成 |
+
+### 3.2.2 站点仅有记录（`installMode = "source-link"`，`hasCodeOnSite = false`）
+
+另有部分第三方库只在网站登记元数据（名称、版本、摘要、依赖）与**外部源码链接**，代码并不在网站上。
+此时 `url` 为空、`source` 指向源码位置，hip 先从 `/api/packages?name=<name>` 取索引数据，再按 `source` 链接类型取得**完整代码**：
+
+- **源码归档**（`.zip` / `.tar.gz` / `.tgz` / GitHub `archive` / `codeload`）：下载（若提供 `sha256` 则校验）并解压，自动定位含 `hip.toml` 的包根；
+- **代码托管仓库**（GitHub / GitLab / Gitee / `git@` / `file://`）：`git clone --depth 1`，按版本尝试 `checkout <ver>` / `v<ver>`，GitHub 无 git 时回退 `codeload` zip；
+- **单文件 Hi 源码**（`.hi` raw 链接）：下载源码并自动生成 `hip.toml` 包装为合法 hip 包目录。
+
+两种形态安装成功后都会递归安装依赖、写入 `hip.lock`；`--offline` 同样生效，双编译器（`hi` / `hic`）输出逐字一致。
+`hip search <kw> --remote` 会在结果中标注「站点有源码」或「站点仅有记录·源码链接」。
+
+## 3.3 后台包数据管理、申请添加与管理员审核
+
+- **后台直接维护**：管理员登录 `admin.html`，在「包数据管理」中新增、编辑或删除包记录，选择**站点形态**（`site-code` 站点有源码 / `source-link` 站点仅有记录），填写 `url` / `siteFiles` / `source` / `sha256` / `installMode`，通过 `/api/catalog` 热更新到线上快照；「上传与发布」仍可上传 zip 自动填写站点源码元数据。
+- **公众申请**：任何人在 `packages.html`「申请添加软件包数据」选择站点形态，提交包名、版本、简介及对应数据（站点有源码填 `url` 或 `siteFiles`；站点仅有记录填外部 **源码链接 source**）与申请人信息，调用 `POST /api/package-requests`，进入 `pending` 待审核队列；联系方式仅管理员可见。
+- **管理员审核**：在管理后台「包申请审核」中通过或拒绝。审核通过时由服务端将申请规整为标准 catalog 条目、写入正式目录快照（带乐观锁防覆盖），`/api/packages`、`packages.html` 与 `hip install <包名>` 立即生效；拒绝时可附审核意见。
 
 ## 4. 清单 `hip.toml` 与 `hip.lock`
 
@@ -208,11 +269,11 @@ hip remove greet              # 删该包全部版本
 所以把 `hip paths` 拼在 `stdlib` 前面，宿主程序就能 `use` 已安装的包：
 
 ```bash
-HI_STDLIB="$(hip paths):stdlib" ./bin/hi_v0.1.18 run app.hi
-HI_STDLIB="$(hip paths):stdlib" ./bin/hic_v0.1.18  run app.hi
+HI_STDLIB="$(hip paths):stdlib" ./bin/hi_v0.1.19 run app.hi
+HI_STDLIB="$(hip paths):stdlib" ./bin/hic_v0.1.19  run app.hi
 
 # 也可以直接用 resolve 拿到入口文件路径
-HI_STDLIB="stdlib" ./bin/hi_v0.1.18 run "$(hip resolve greet '^1.0.0')"
+HI_STDLIB="stdlib" ./bin/hi_v0.1.19 run "$(hip resolve greet '^1.0.0')"
 ```
 
 ## 10. 端到端示例
@@ -251,7 +312,7 @@ use "greet"
 def main():
     print(hello_of("hip"))
 EOF
-HI_STDLIB="$(hip paths):stdlib" ../../bin/hi_v0.1.18 run app.hi   # hi hip (base 0.1.0)
+HI_STDLIB="$(hip paths):stdlib" ../../bin/hi_v0.1.19 run app.hi   # hi hip (base 0.1.0)
 
 # 5) 校验与打包
 hip verify
@@ -294,11 +355,13 @@ $ hip resolve greet "^1.0.0"
 
 ## 12. 已知限制
 
-- **仅本地**：没有注册中心，`install` 只接受本机目录或 zip；要分享就用 `pack` 产出的 zip。
+- **仓库可用性依赖 `/api/packages`**：联网安装默认对接官网 `https://hi.hitools.org/api/packages`，
+  可用 `--index` / `HIP_INDEX` / `hip config index` 指向自有或本地镜像；`--offline` 可完全禁用联网。
+  本地分发仍可用 `pack` 产出的 zip。
 - **依赖约束只校验版本**：`--path`/`HIP_PATH` 下同名的多个版本目录只取 `<root>/<name>`；
   依赖源不含多版本子目录布局。
-- **哈希是内容指纹，不是签名**：`verify`/`--frozen` 能发现篡改/漂移，但不提供来源认证。
+- **哈希是完整性校验，不是来源签名**：索引的 `sha256` 与 `verify`/`--frozen` 的内容指纹能发现篡改/漂移，但不提供第三方签名认证。
 - **`pack` 输出 zip 非确定性**：zip 内含文件 mtime，内容相同但两次打包字节/外层 zip 的 sha256 可能不同；
   锁里记录的是包目录内容哈希（确定性），不是 zip 的哈希。
-- **Windows**：已原生适配，不再依赖 `sh`——`dir` / `env` / 目录复制 / 递归删除 / 文件遍历 / sha256 / zip / unzip 全部走编译器自动附带的 `hi_shim.c` 垫片（`unzip` / `zip` 调系统 `C:\Windows\System32\tar.exe`）；`/tmp` 路径映射为 `C:\tmp`；中文路径可用（宽字符 API）；预编译产物为 `bin\hip_v2.2.0_hi.exe` 与 `bin\hip_v2.2.0_hic.exe`，`tests/verify_hip_v2.2.0.py` 34 场景双端一致 + 13 项断言通过（路径断言按 `/` 归一）。
+- **Windows**：已原生适配，不再依赖 `sh`——`dir` / `env` / 目录复制 / 递归删除 / 文件遍历 / sha256 / zip / unzip 全部走编译器自动附带的 `hi_shim.c` 垫片（`unzip` / `zip` 调系统 `C:\Windows\System32\tar.exe`）；`/tmp` 路径映射为 `C:\tmp`；中文路径可用（宽字符 API）；随包预编译产物为 `bin\hip_v2.2.0_hi.exe` 与 `bin\hip_v2.2.0_hic.exe`（Windows 重建后为 `hip_v2.4.1_*_hi/hic.exe`），`tests/verify_hip_v2.4.1.py` 34 场景双端一致 + 13 项断言通过（路径断言按 `/` 归一）。
 - 包名与版本号不做严格字符校验，建议只用小写字母、数字、`-`、`_`。

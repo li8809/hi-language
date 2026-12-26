@@ -3,7 +3,7 @@
  * 通过 child_process 调真实 hi/hic 二进制（L2 原生桥接）。
  *
  * 二进制解析顺序：显式环境变量 → 包内候选名 → PATH。
- * 候选名优先 hi_v0.1.18 / hic_v0.1.18 并回退通用 hi / hic，Windows 自动补 .exe；
+ * 候选名优先 hi_v0.1.19 / hic_v0.1.19 并回退通用 hi / hic，Windows 自动补 .exe；
  * 打包时可改名为 hi / hic，两种命名都能被 findBin 命中。
  */
 // 纯 Node 下（跑 test_host.js 时）require('electron') 不可用，这里容错
@@ -18,8 +18,8 @@ const { execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-const HI_CANDIDATES = ['hi_v0.1.18', 'hi'];
-const HIC_CANDIDATES = ['hic_v0.1.18', 'hic'];
+const HI_CANDIDATES = ['hi_v0.1.19', 'hi'];
+const HIC_CANDIDATES = ['hic_v0.1.19', 'hic'];
 
 function ext() {
   return process.platform === 'win32' ? '.exe' : '';

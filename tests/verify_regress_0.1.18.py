@@ -98,8 +98,8 @@ def stage_same(hi, hic):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--hi", default=str(ROOT / "bin" / ("hi_v0.1.18" + (".exe" if os.name == "nt" else ""))))
-    ap.add_argument("--hic", default=str(ROOT / "bin" / ("hic_v0.1.18" + (".exe" if os.name == "nt" else ""))))
+    ap.add_argument("--hi", default=str(ROOT / "bin" / ("hi_v0.1.19" + (".exe" if os.name == "nt" else ""))))
+    ap.add_argument("--hic", default=str(ROOT / "bin" / ("hic_v0.1.19" + (".exe" if os.name == "nt" else ""))))
     a = ap.parse_args()
     hi, hic = a.hi, a.hic
     env = dict(os.environ, HI_STDLIB=str(ROOT / "stdlib"))

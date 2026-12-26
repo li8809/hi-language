@@ -8,8 +8,8 @@ from fractions import Fraction
 from pathlib import Path
 R = str(Path(__file__).resolve().parents[2])
 EXE = ".exe" if sys.platform == "win32" else ""
-HI = R + "/bin/hi_v0.1.18" + EXE
-HIC = R + "/bin/hic_v0.1.18" + EXE
+HI = R + "/bin/hi_v0.1.19" + EXE
+HIC = R + "/bin/hic_v0.1.19" + EXE
 STD = R + "/stdlib"
 FAILED = 0
 

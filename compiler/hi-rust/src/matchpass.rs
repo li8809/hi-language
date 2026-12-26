@@ -141,7 +141,11 @@ fn emit_cases(out: &mut Vec<String>, cases: &[Case], idx: usize, expr: &str, ind
     emit_cases(out, cases, idx + 1, expr, indent + 4);
 }
 
-fn expand_lines(lines: &[String]) -> Vec<String> {
+fn is_plain_ident(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn expand_lines(lines: &[String], seq: &mut usize) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut i = 0usize;
     while i < lines.len() {
@@ -212,7 +216,7 @@ fn expand_lines(lines: &[String]) -> Vec<String> {
                     }
                 }
                 // 递归展开 case 体内的嵌套 match
-                let body = expand_lines(&body);
+                let body = expand_lines(&body, seq);
                 let pat = headers[h].1.clone();
                 let wildcard = pat == "_";
                 cases.push(Case { pat, wildcard, body });
@@ -226,7 +230,17 @@ fn expand_lines(lines: &[String]) -> Vec<String> {
         if cases.is_empty() {
             out.push(format!("{}{}", base, NOOP_STMT));
         } else {
-            emit_cases(&mut out, &cases, 0, &expr, match_indent);
+            // 0.1.19 BUG-008: 带副作用（函数调用/算术）的 scrutinee 先求值一次，
+            // 避免内联比较在每个 case 分支重复求值；纯标识符保持内联以免触发 str move。
+            let cmp_expr = if is_plain_ident(&expr) {
+                expr.clone()
+            } else {
+                *seq += 1;
+                let tmp = format!("__hi_match_s{}", *seq);
+                out.push(format!("{}{} = {}", base, tmp, expr));
+                tmp
+            };
+            emit_cases(&mut out, &cases, 0, &cmp_expr, match_indent);
         }
         // 块末尾空行不属于最后一个 case 的语句体，留给外层循环原样保留
         while block_end > i + 1 && lines[block_end - 1].trim().is_empty() {
@@ -246,7 +260,8 @@ pub fn expand_match(src: &str) -> String {
     if !lines.iter().any(|l| is_match_line(l)) {
         return src.to_string();
     }
-    expand_lines(&lines).join("\n")
+    let mut seq = 0usize;
+    expand_lines(&lines, &mut seq).join("\n")
 }
 
 #[cfg(test)]

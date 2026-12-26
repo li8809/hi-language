@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Hi APP Probe</title>
+<style>
+  body { margin: 24px; font-family: "Microsoft YaHei", system-ui, sans-serif; color: #222; }
+  #out { color: #666; font-size: 13px; }
+</style>
+</head>
+<body>
+<div id="out">app probe</div>
+<script>
+window.__log = [];
+window.__rec = function (s) { window.__log.push(String(s)); };
+window.__err = null;
+window.__ready = null;
+</script>
+<script src="hi_runtime.js"></script>
+<script>
+HiWeb.run("app.wasm", {}).then(function (r) {
+  window.__ready = r;
+}).catch(function (e) {
+  window.__err = String(e && e.stack || e);
+});
+</script>
+</body>
+</html>

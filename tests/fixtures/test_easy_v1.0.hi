@@ -1,0 +1,36 @@
+# 第一档（简单）：算术、递归、循环、布尔打印、多参数 print、基础字符串
+# 目标：验证两个编译器在基础语法与内置函数上的行为与 Python 完全一致。
+
+def fib(n: int) -> int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+def gcd(a: int, b: int) -> int:
+    while b != 0:
+        t = b
+        b = a % b
+        a = t
+    return a
+
+def is_even(n: int) -> bool:
+    return n % 2 == 0
+
+def main():
+    total = 0
+    i = 1
+    while i <= 100:
+        total += i
+        i += 1
+    print("sum_1_100 =", total)
+    print("fib10 =", fib(10))
+    print("gcd48_18 =", gcd(48, 18))
+    print("is_even(7) =", is_even(7))
+    s = concat("Hi", "Language")
+    print("len_str =", len(s))
+    print("str =", s)
+    t = i2s(255)
+    print("i2s =", t)
+    print("byte0_minus_48 =", byte(t, 0) - 48)
+    free_str(s)
+    free_str(t)

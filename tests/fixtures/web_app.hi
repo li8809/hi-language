@@ -1,0 +1,117 @@
+use "dom"
+use "ui"
+
+def add(a: int, b: int) -> int:
+    return a + b
+
+def tag(s: str) -> str:
+    return "[" + s + "]"
+
+def rec(k: str, v: str) -> void:
+    dom_js_call("record", k + "=" + v)
+
+def main():
+    # ---------- DOM 查询 / 文本 / 属性 / 样式 / classList / 表单 ----------
+    app = dom_query("#app")
+    dom_set_html(app, "<p id='p'></p><span class='s'>A</span><span class='s'>B</span><button id='btn' class='act'>go</button><input id='inp' value='v0'><input id='chk' type='checkbox'><div id='list'></div>")
+    p = dom_query("#p")
+    dom_set_text(p, "txt-" + ui_esc("<&>"))
+    rec("text", dom_text(p))
+    dom_set_attr(p, "data-k", "v")
+    rec("attr", dom_attr(p, "data-k"))
+    dom_remove_attr(p, "data-k")
+    rec("attr0", dom_attr(p, "data-k"))
+    dom_add_class(p, "c1")
+    rec("has1", i2s(dom_has_class(p, "c1")))
+    t1 = dom_toggle_class(p, "c1")
+    rec("toggle", i2s(t1) + ":" + i2s(dom_has_class(p, "c1")))
+    dom_add_class(p, "c2")
+    dom_remove_class(p, "c2")
+    rec("cls", dom_attr(p, "class"))
+    dom_style(p, "color", "rgb(1, 2, 3)")
+    rec("style", dom_style_get(p, "color"))
+    rec("count", i2s(dom_count(".s")))
+    rec("nth", dom_text(dom_nth(".s", 1)))
+    rec("byid", dom_text(dom_by_id("p")))
+    bd = 0
+    if dom_body() > 0:
+        bd = 1
+    rec("body", i2s(bd))
+    inp = dom_query("#inp")
+    dom_set_value(inp, "v1")
+    rec("value", dom_value(inp))
+    chk = dom_query("#chk")
+    dom_set_checked(chk, 1)
+    rec("checked", i2s(dom_checked(chk)))
+
+    # ---------- 节点创建 / 插入 / 父节点 / 删除 / 清空 ----------
+    box = dom_query("#list")
+    dom_set_html(box, "<b class='z'>1</b>")
+    ch_i = dom_create("i")
+    dom_append(box, ch_i)
+    prec = dom_create("u")
+    dom_prepend(box, prec)
+    rec("listhtml", dom_html(box))
+    peq = 0
+    child = dom_query("b.z")
+    par = dom_parent(child)
+    if par == box:
+        peq = 1
+    rec("parent_ok", i2s(peq))
+    dom_remove(prec)
+    rec("removed", dom_html(box))
+    dom_clear(box)
+    rec("cleared", dom_html(box))
+
+    # ---------- 直接事件监听 + 组件重渲染 ----------
+    clicks = ui_signal("0")
+    cview = fn(_x: int) -> str: "clicks=" + ui_get(clicks)
+    ui_mount("#host", cview)
+    onbtn = fn(_el: int) -> void: ui_set(clicks, i2s(s2i(ui_get(clicks)) + 1))
+    btn = dom_query("#btn")
+    dom_on(btn, "click", onbtn)
+
+    # ---------- 事件委托 + 重渲染后仍有效 ----------
+    dels = ui_signal("0")
+    lview = fn(_x: int) -> str: "<div class='cnt'>" + ui_get(dels) + "</div><button class='del'>x</button>"
+    ui_mount("#host2", lview)
+    ondel = fn(_el: int) -> void: ui_set(dels, i2s(s2i(ui_get(dels)) + 1))
+    ui_on("#host2", "button.del", "click", ondel)
+
+    # ---------- 信号订阅（渲染之外） ----------
+    watched = ui_signal("w0")
+    onwatch = fn(_h: int) -> void: rec("watch", ui_get(watched))
+    ui_watch(watched, onwatch)
+    ui_set(watched, "w1")
+
+    # ---------- 存储 ----------
+    dom_storage_set("lk", "lv")
+    dom_session_set("sk", "sv")
+    rec("local", dom_storage_get("lk"))
+    rec("session", dom_session_get("sk"))
+    dom_storage_remove("lk")
+    rec("local0", dom_storage_get("lk"))
+
+    # ---------- JS 互操作 ----------
+    rec("js", dom_js_call("testFn", "abc"))
+    rec("jseval", dom_js_eval("1+2"))
+    rec("js0", dom_js_call0("zeroFn"))
+
+    # ---------- 模板工具 ----------
+    rec("esc", ui_esc("<a & 'c'>"))
+    rec("h", ui_h("div", ui_attr("class", "k"), ui_esc("x")))
+    rec("hc", ui_hc("span", "cls", "txt"))
+    rec("htext", ui_text("p", "a<b"))
+
+    # ---------- 路由 ----------
+    rec("route0", ui_route())
+    onroute = fn(_x: int) -> void: rec("route", ui_route())
+    ui_on_route(onroute)
+
+    # ---------- fetch ----------
+    onfetch = fn(resp: int) -> void: rec("fetch", i2s(dom_fetch_status(resp)) + ":" + dom_fetch_text(resp))
+    dom_fetch_get("data.txt", onfetch)
+
+    # ---------- 定时器 ----------
+    ontimer = fn(_x: int) -> void: rec("timer", "ok")
+    dom_timeout(20, ontimer)

@@ -1,0 +1,10 @@
+struct D:
+    ks: [str]
+
+def mk(xs: [str]) -> D:
+    return D(xs)
+def main():
+    xs: [str] = ["a", "b"]
+    d = mk(xs)
+    xs[0] = "z"
+    print(d.ks[0], d.ks[1])

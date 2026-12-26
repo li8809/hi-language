@@ -1,0 +1,26 @@
+use "env"
+use "dir"
+
+def main():
+    home = env_get("HI_TEST_VAR")
+    print("env =", home)
+    free_str(home)
+    print("has =", env_has("HI_TEST_VAR"))
+    dv = env_or("HI_TEST_MISSING", "fallback")
+    print("or =", dv)
+    free_str(dv)
+
+    d = "/tmp/hi_dir_test_v1.2"
+    system("rm -rf /tmp/hi_dir_test_v1.2")
+    r = dir_make(clone(d))
+    print("mkdir rc =", r)
+    system("touch /tmp/hi_dir_test_v1.2/b.txt")
+    system("touch /tmp/hi_dir_test_v1.2/a.txt")
+    print("count =", dir_count(clone(d)))
+    f0 = dir_nth(clone(d), 0)
+    f1 = dir_nth(clone(d), 1)
+    print("first =", f0)
+    print("second =", f1)
+    free_str(f0)
+    free_str(f1)
+    system("rm -rf /tmp/hi_dir_test_v1.2")

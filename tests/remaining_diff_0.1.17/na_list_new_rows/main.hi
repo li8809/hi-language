@@ -1,0 +1,6 @@
+def main():
+    a: [[int]] = list_new(2)
+    r: [int] = list_new(3)
+    r[0] = 5
+    a[0] = r
+    print(len(a), a[0][0])

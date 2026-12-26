@@ -1,0 +1,58 @@
+# APP 壳原生桥探针（0.1.11 / #15）：把每条原生调用的结果记录到 window.__log
+# 构建与运行：hi app build tests/fixtures/app_probe.hi -o <dir> && node runtime/app/hi_app_shell.js <dir> --no-open
+
+use "dom"
+use "app"
+
+def bridge_ping(s: str) -> str:
+    return "pong:" + s
+
+def rec(s: str) -> void:
+    dom_js_call("__rec", s)
+    return
+
+def main():
+    rec("has_shell=" + i2s(app_has_shell()))
+    rec("platform=" + app_platform())
+    rec("shell=" + app_shell())
+    rec("info=" + app_info())
+    rec("perm_store=" + i2s(app_has_permission("store")))
+    rec("perm_camera=" + i2s(app_has_permission("camera")))
+
+    rec("store_missing=" + app_store_get("k1"))
+    r1 = app_store_set("k1", "v1")
+    rec("store_set=" + i2s(r1))
+    rec("store_get=" + app_store_get("k1"))
+    r2 = app_store_remove("k1")
+    rec("store_remove=" + i2s(r2))
+    rec("store_after_remove=" + app_store_get("k1"))
+
+    r3 = app_clipboard_set("clip-1")
+    rec("clip_set=" + i2s(r3))
+    rec("clip_get=" + app_clipboard_get())
+
+    r4 = app_file_write("a/b.txt", "hi-line2")
+    rec("file_write=" + i2s(r4))
+    rec("file_exists=" + i2s(app_file_exists("a/b.txt")))
+    rec("file_read=" + app_file_read("a/b.txt"))
+    rec("file_list=" + app_file_list("a"))
+    rec("file_exists_missing=" + i2s(app_file_exists("no.txt")))
+
+    # 路径穿越 / 绝对路径必须被拒绝
+    rt = app_file_write("../evil.txt", "x")
+    rec("trav_write=" + i2s(rt))
+    rec("trav_err=" + app_last_error())
+    ra = app_file_read("/etc/passwd")
+    rec("abs_read_len=" + i2s(len(ra)))
+    rec("abs_err=" + app_last_error())
+
+    # 未知方法
+    ru = app_call("nope.x", "")
+    rec("unknown_len=" + i2s(len(ru)))
+    rec("unknown_err=" + app_last_error())
+
+    rn = app_notify("Ping", "hello")
+    rec("notify=" + i2s(rn))
+    rl = app_log("from-hi")
+    rec("log=" + i2s(rl))
+    rec("ready=1")

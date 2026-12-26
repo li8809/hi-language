@@ -1,0 +1,37 @@
+use "path"
+use "json"
+
+def main():
+    p = "/a/b/report.tar.gz"
+    d = path_dirname(clone(p))
+    b = path_basename(clone(p))
+    e = path_ext(clone(p))
+    st = path_stem(clone(p))
+    print("dir =", d)
+    print("base =", b)
+    print("ext =", e)
+    print("stem =", st)
+    free_str(d)
+    free_str(b)
+    free_str(e)
+    free_str(st)
+
+    j = path_join("/a/b", "c.hi")
+    print("join =", j)
+    free_str(j)
+    print("abs1 =", path_is_abs("/a/b"))
+    print("abs2 =", path_is_abs("a/b"))
+
+    cfg = "{\"name\": \"hip\", \"version\": \"1.2.0\", \"n\": 42}"
+    name = json_get(clone(cfg), "name")
+    ver = json_get(clone(cfg), "version")
+    num = json_get(clone(cfg), "n")
+    print("name =", name)
+    print("ver =", ver)
+    print("num =", num)
+    print("has name =", json_has(clone(cfg), "name"))
+    print("has miss =", json_has(clone(cfg), "missing"))
+    print("count =", json_count(clone(cfg)))
+    free_str(name)
+    free_str(ver)
+    free_str(num)

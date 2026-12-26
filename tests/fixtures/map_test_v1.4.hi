@@ -1,0 +1,43 @@
+use "map"
+
+def main():
+    m = map_new()
+    print("len0", map_len(m))
+
+    m = map_put(m, "name", "demo")
+    m = map_put(m, "version", "1.2.0")
+    m = map_put(m, "lang", "hi")
+    print("len3", map_len(m))
+    print("has_name", map_has(clone(m), "name"))
+    print("has_missing", map_has(clone(m), "missing"))
+
+    v = map_get(clone(m), "version")
+    print("get_version", v)
+    free_str(v)
+    v2 = map_get(clone(m), "missing")
+    print("get_missing_blank", len(v2) == 0)
+    free_str(v2)
+
+    # 覆盖已有键
+    m = map_put(m, "version", "2.0.0")
+    v3 = map_get(clone(m), "version")
+    print("overwrite", v3)
+    free_str(v3)
+    print("len_after_overwrite", map_len(m))
+
+    # 默认值
+    d = map_get_or(clone(m), "author", "unknown")
+    print("default", d)
+    free_str(d)
+
+    # 删除
+    m = map_del(m, "lang")
+    print("has_lang_after_del", map_has(clone(m), "lang"))
+    print("len_after_del", map_len(m))
+
+    # 打印规范串
+    s = map_str(clone(m))
+    print("map", s)
+    free_str(s)
+
+    free_str(m)

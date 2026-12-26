@@ -1,0 +1,6 @@
+struct D:
+    ks: [str]
+def main():
+    d = D(xs)
+    xs[0] = "z"
+    print(d.ks[0])

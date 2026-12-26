@@ -1,0 +1,26 @@
+use "json"
+
+def main():
+    s = "{\"name\": \"demo\", \"version\": \"1.2.3\", \"count\": 42, \"neg\": -7, \"ok\": true, \"no\": false, \"tags\": [\"a\", \"b\", \"c\"], \"esc\": \"a\\nb\"}"
+
+    v = json_get_str(clone(s), "name")
+    print("name", v)
+    free_str(v)
+    print("version", json_count(clone(s)))
+    print("count", json_get_int(clone(s), "count"))
+    print("neg", json_get_int(clone(s), "neg"))
+    print("ok", json_get_bool(clone(s), "ok"))
+    print("no", json_get_bool(clone(s), "no"))
+    print("missing_int", json_get_int(clone(s), "zzz"))
+    print("array_len", json_array_len(clone(s), "tags"))
+    t0 = json_array_get(clone(s), "tags", 0)
+    t2 = json_array_get(clone(s), "tags", 2)
+    print("array", t0, t2)
+    free_str(t0)
+    free_str(t2)
+    e = json_array_get(clone(s), "tags", 9)
+    print("array_oob_blank", len(e) == 0)
+    free_str(e)
+    esc = json_get_str(clone(s), "esc")
+    print("esc_len", len(esc), byte(esc, 1))
+    free_str(esc)

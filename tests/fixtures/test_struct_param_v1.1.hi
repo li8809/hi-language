@@ -1,0 +1,28 @@
+# v1.9.29 回归测试：结构体作为函数参数时字段读取（原 hic 缺陷）
+struct Point:
+    x: int
+    y: int
+
+def getx(p: Point) -> int:
+    return p.x
+
+def add(a: Point, b: Point) -> int:
+    return a.x + b.x + a.y + b.y
+
+def mk(x: int, y: int) -> Point:
+    return Point(x, y)
+
+def main():
+    q1 = Point(3, 4)
+    v = getx(q1)
+    print("assign =", v)
+    q2 = Point(3, 4)
+    print("nested =", getx(q2))
+    a1 = Point(3, 4)
+    b1 = Point(5, 6)
+    print("two params =", add(a1, b1))
+    print("string safe =", "a,b(c)")
+    s = mk(7, 8)
+    print("struct ret =", s.x, s.y)
+    q3 = Point(3, 4)
+    print("mul =", getx(q3) * 2)

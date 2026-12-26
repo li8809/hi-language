@@ -1,0 +1,5 @@
+def mk() -> [[int]]:
+    return [[1, 2], [3, 4]]
+def main():
+    a = mk()
+    print(a[1][1])

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>Hi Web 绑定验证</title></head>
+<body>
+<div id="app"></div><div id="host"></div><div id="host2"></div>
+<script src="hi_runtime.js"></script>
+<script>
+window.__log = [];
+window.record = function (s) { window.__log.push(s); };
+window.testFn = function (s) { return "fn:" + s; };
+window.zeroFn = function () { return "z0"; };
+window.__err = null;
+window.__ready = false;
+window.__r = null;
+HiWeb.run("app.wasm", {}).then(function (r) {
+  window.__r = r;
+  window.__ready = true;
+}).catch(function (e) {
+  window.__err = String(e && e.stack || e);
+});
+</script>
+</body></html>

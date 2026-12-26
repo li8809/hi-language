@@ -1,0 +1,7 @@
+def main():
+    s = "abc"
+    f = fn() -> int:
+        byte_put(s, 0, 90)
+        return len(s)
+    print(f())
+    print(s)

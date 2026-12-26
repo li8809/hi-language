@@ -1,0 +1,29 @@
+# 网络内置双编译器测试 v1.4
+# 依赖本地测试服务器 127.0.0.1:18765（net_test_server.py）
+def main():
+    # GET 200
+    r1 = net_get("http://127.0.0.1:18765/hello", "/tmp/hinet_1.txt")
+    d1 = read_file("/tmp/hinet_1.txt")
+    print("get200 rc =", r1, "body =", d1)
+    free_str(d1)
+
+    # GET 404（HTTP 状态码原样返回）
+    r2 = net_get("http://127.0.0.1:18765/notfound", "/tmp/hinet_2.txt")
+    d2 = read_file("/tmp/hinet_2.txt")
+    print("get404 rc =", r2, "body =", d2)
+    free_str(d2)
+
+    # POST 回显
+    r3 = net_post("http://127.0.0.1:18765/echo", "echo-payload", "/tmp/hinet_3.txt")
+    d3 = read_file("/tmp/hinet_3.txt")
+    print("post rc =", r3, "body =", d3)
+    free_str(d3)
+
+    # net_status 反映最近状态码
+    r4 = net_get("http://127.0.0.1:18765/hello", "/tmp/hinet_4.txt")
+    s4 = net_status()
+    print("status rc =", r4, "net_status =", s4)
+
+    # 连接失败返回负值 CURLcode
+    r5 = net_get("http://127.0.0.1:18999/nope", "/tmp/hinet_5.txt")
+    print("connfail rc =", r5)

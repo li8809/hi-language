@@ -1,0 +1,1305 @@
+# hip —— Hi 语言包管理器（v2.1，纯 Hi 编写）
+#
+# 定位：本地包管理器（无注册中心）+ 离线分发（pack/install zip）+ 依赖与锁。
+# 包以目录形式存放：$HIP_HOME/packages/<name>-<semver>/，含 hip.toml 与入口 <name>.hi。
+#
+# 命令（v2.0 全部保留，v2.1 新增见 ★）：
+#   hip new <name> [dir]              建包（清单 + 入口）
+#   hip init [name] [dir]             只生成 hip.toml
+#   hip install <dir|zip> [--frozen] [--path <dir>]   安装（★ 支持 zip、递归装依赖、写 hip.lock）
+#   hip remove <name> [version]       卸载
+#   hip list [--all]                  列出已安装包（★ --all 按包名分组显示全部版本与激活版本）
+#   hip info <name>                   包信息（最高版本）
+#   hip search <keyword>              搜索已安装包
+#   hip check [manifest]              校验清单
+#   hip paths                         输出「每个包激活版本」目录（★ 遵循 hip pin）
+#   hip resolve <name> [constraint]   解析入口 .hi
+#   hip config [key] [value]          查询/设置配置
+#   hip doctor                        环境自检
+#   hip pack <dir> [-o out.zip]       ★ 打包为 zip 并打印 sha256
+#   hip verify                        ★ 按 hip.lock 校验已安装包的内容哈希
+#   hip versions <name>               ★ 列出某包已安装的全部版本
+#   hip pin <name> <version>          ★ 指定激活版本（写入 $HIP_HOME/pins.txt）
+#   hip active <name>                 ★ 显示当前激活版本
+#   hip outdated                      ★ 对比 hip.lock 与激活版本
+#   hip --version | -h
+#
+# 依赖解析：hip install 会读取 [dependencies]，若依赖未安装，则在本机源码目录里找：
+#   --path <dir> / 环境变量 HIP_PATH（冒号分隔多个根），根下 <name>/hip.toml 即候选，
+#   版本需满足约束；按依赖优先的顺序安装。找不到则报错并中止。
+# 锁文件：安装成功后更新当前目录 hip.lock（每行 `name version sha256`，按 name 排序）；
+#   `--frozen` 不修改锁，只按锁校验版本与内容哈希，不一致即失败。
+# 约定：HIP_HOME 环境变量优先，缺省 $HOME/.hip。
+# 依赖 stdlib：string / path / env / dir / semver / toml。
+
+use "string"
+use "path"
+use "env"
+use "dir"
+use "semver"
+use "toml"
+use "sha256"
+
+# ---------- 运行时垫片（跨平台文件系统 / 环境变量 / 子进程，见 runtime/hi_shim.c） ----------
+extern "hi_shim_is_windows" hip_shim_is_win() -> int
+extern "hi_shim_is_file" hip_shim_is_file(p: str) -> int
+extern "hi_shim_is_dir" hip_shim_is_dir(p: str) -> int
+extern "hi_shim_copy_tree" hip_shim_copy_tree(src: str, dst: str) -> int
+extern "hi_shim_remove_all" hip_shim_remove_all(p: str) -> int
+extern "hi_shim_walk_files" hip_shim_walk_files(p: str) -> str
+extern "hi_shim_temp_dir" hip_shim_temp_dir(prefix: str) -> str
+extern "hi_shim_zip_dir" hip_shim_zip_dir(src: str, folder: str, zip_path: str) -> int
+extern "hi_shim_unzip" hip_shim_unzip(zip_path: str, dest: str) -> int
+extern "hi_shim_sha256_file" hip_shim_sha256_file(p: str) -> str
+extern "hi_shim_exec_out" hip_shim_exec_out(cmd: str) -> str
+
+def _exists_file(p: str) -> bool:
+    if hip_shim_is_file(p) == 1:
+        return true
+    return false
+
+def _exists_dir(p: str) -> bool:
+    if hip_shim_is_dir(p) == 1:
+        return true
+    return false
+
+# 运行外部命令（如 hic --version）并取首行；Windows/POSIX 分别屏蔽 stderr
+def _cmd_first_line(cmd: str) -> str:
+    win = hip_shim_is_win()
+    full = ""
+    if win == 1:
+        full = concat(clone(cmd), " 2>nul")
+    else:
+        full = concat(clone(cmd), " 2>/dev/null")
+    out = hip_shim_exec_out(clone(full))
+    n = len(out)
+    e = 0
+    while e < n and byte(out, e) != 10:
+        e += 1
+    raw = str_sub(clone(out), 0, e)
+    rl = len(raw)
+    res = clone(raw)
+    if rl > 0:
+        if byte(raw, rl - 1) == 13:
+            free_str(res)
+            res = str_sub(clone(raw), 0, rl - 1)
+    free_str(raw)
+    free_str(out)
+    return res
+
+def _line_count(buf: str) -> int:
+    n = len(buf)
+    if n == 0:
+        return 0
+    c = 1
+    i = 0
+    while i < n:
+        if byte(buf, i) == 10:
+            c += 1
+        i += 1
+    if byte(buf, n - 1) == 10:
+        c -= 1
+    return c
+
+def _line_at(buf: str, k: int) -> str:
+    n = len(buf)
+    line = 0
+    st = 0
+    i = 0
+    while i <= n:
+        if i == n or byte(buf, i) == 10:
+            if line == k:
+                return str_sub(clone(buf), st, i - st)
+            line += 1
+            st = i + 1
+        i += 1
+    return ""
+
+# 以单字节 sep 切分，取第 idx 段（越界返回空串）
+def _split_nth(s: str, sep: int, idx: int) -> str:
+    return str_split_nth(clone(s), sep, idx)
+
+# 按单字节 sep 切分的段数
+def _split_cnt(s: str, sep: int) -> int:
+    return str_split_count(clone(s), sep)
+
+# ---------- 路径 ----------
+
+def hip_home() -> str:
+    if env_has("HIP_HOME"):
+        return env_get("HIP_HOME")
+    home = env_or("HOME", ".")
+    a = concat(home, "/.hip")
+    return a
+
+def pkg_dir() -> str:
+    h = hip_home()
+    a = concat(h, "/packages")
+    return a
+
+def _ensure_home() -> int:
+    h = hip_home()
+    pd = pkg_dir()
+    if _exists_dir(clone(h)) == false:
+        dir_make(clone(h))
+    if _exists_dir(clone(pd)) == false:
+        dir_make(clone(pd))
+    return 0
+
+def _pins_path() -> str:
+    h = hip_home()
+    return concat(h, "/pins.txt")
+
+# ---------- 版本 ----------
+
+def ver_list(name: str) -> str:
+    pd = pkg_dir()
+    data = dir_list(clone(pd))
+    n = _line_count(clone(data))
+    names: [str] = list_new(256)
+    vers: [str] = list_new(256)
+    cnt = 0
+    pre = concat(clone(name), "-")
+    i = 0
+    while i < n:
+        d = _line_at(clone(data), i)
+        if len(d) > len(pre):
+            if str_starts_with(clone(d), clone(pre)) == true:
+                c = byte(d, len(pre))
+                if c >= 48 and c <= 57:
+                    names[cnt] = clone(d)
+                    p0 = str_find(clone(d), "-")
+                    vers[cnt] = str_sub(clone(d), p0 + 1, len(d) - p0 - 1)
+                    cnt += 1
+        free_str(d)
+        i += 1
+    free_str(pre)
+    free_str(data)
+    i = 1
+    while i < cnt:
+        kn = names[i]
+        kv = vers[i]
+        k = i - 1
+        while k >= 0 and ver_cmp(clone(vers[k]), clone(kv)) > 0:
+            names[k + 1] = names[k]
+            vers[k + 1] = vers[k]
+            k -= 1
+        names[k + 1] = kn
+        vers[k + 1] = kv
+        i += 1
+    out = ""
+    i = 0
+    while i < cnt:
+        a = concat(clone(names[i]), "\n")
+        out = concat(out, a)
+        free_str(a)
+        i += 1
+    return out
+
+def best_version(name: str) -> str:
+    data = ver_list(clone(name))
+    n = _line_count(clone(data))
+    if n <= 0:
+        return ""
+    last = _line_at(clone(data), n - 1)
+    vlen = len(last)
+    p = str_find(clone(last), "-")
+    if p < 0:
+        return clone(last)
+    v = str_sub(last, p + 1, vlen - p - 1)
+    return v
+
+# 已安装版本里是否存在满足约束 con 的版本
+def _installed_ok(name: str, con: str) -> bool:
+    data = ver_list(clone(name))
+    n = _line_count(clone(data))
+    ok = false
+    i = 0
+    while i < n:
+        d = _line_at(clone(data), i)
+        if len(d) > 0:
+            p = str_find(clone(d), "-")
+            if p >= 0:
+                v = str_sub(clone(d), p + 1, len(d) - p - 1)
+                hit = true
+                if len(con) > 0:
+                    if ver_satisfies(clone(v), clone(con)) == false:
+                        hit = false
+                if hit:
+                    ok = true
+        i += 1
+    return ok
+
+# ---------- 清单 ----------
+
+def manifest_of(ver_dir: str) -> str:
+    return path_join(clone(ver_dir), "hip.toml")
+
+def pkg_dir_of(name: str, ver: str) -> str:
+    pd = pkg_dir()
+    d1 = concat(name, "-")
+    d2 = concat(d1, ver)
+    full = path_join(clone(pd), d2)
+    return full
+
+def pkg_manifest(name: str, ver: str) -> str:
+    full = pkg_dir_of(clone(name), clone(ver))
+    m = manifest_of(clone(full))
+    return m
+
+def pkg_entry(name: str, ver: str) -> str:
+    full = pkg_dir_of(clone(name), clone(ver))
+    e1 = concat(name, ".hi")
+    p = path_join(clone(full), e1)
+    return p
+
+# 复制目录 src 内容到 dst（含隐藏文件）
+def _copy_tree(src: str, dst: str) -> int:
+    return hip_shim_copy_tree(clone(src), clone(dst))
+
+# 包目录内容哈希：按路径排序后对「路径+每个文件 sha256」再做一次 sha256。
+# 复刻原 shell 管线 `find . -type f | LC_ALL=C sort | xargs -r sha256sum | sha256sum` 的格式，
+# 改为垫片列文件 + 纯 Hi sha256（跨平台且不依赖外部命令）。
+def pkg_hash(dir: str) -> str:
+    files = hip_shim_walk_files(clone(dir))
+    n = _line_count(clone(files))
+    buf = ""
+    i = 0
+    while i < n:
+        rel = _line_at(clone(files), i)
+        if len(rel) > 0:
+            full = path_join(clone(dir), clone(rel))
+            h = hip_shim_sha256_file(clone(full))
+            a = concat(clone(h), "  ./")
+            b = concat(a, clone(rel))
+            c = concat(b, "\n")
+            buf = concat(buf, c)
+            free_str(full)
+            free_str(h)
+        free_str(rel)
+        i += 1
+    res = sha256_hex(clone(buf))
+    if len(buf) > 0:
+        free_str(buf)
+    free_str(files)
+    return res
+
+# ---------- 激活版本 / pins ----------
+
+# 读取 pins.txt 中 name 对应的版本；没有返回空串
+def _pinned_version(name: str) -> str:
+    pf = _pins_path()
+    if _exists_file(clone(pf)) == false:
+        return ""
+    data = read_file(clone(pf))
+    n = _line_count(clone(data))
+    # 后写的覆盖先写的：倒序遍历
+    res = ""
+    i = n - 1
+    while i >= 0:
+        ln = _line_at(clone(data), i)
+        p = str_find(clone(ln), " ")
+        if p > 0:
+            nm = str_sub(clone(ln), 0, p)
+            if str_eq(clone(nm), clone(name)):
+                if len(res) == 0:
+                    res = str_sub(clone(ln), p + 1, len(ln) - p - 1)
+        i -= 1
+    return res
+
+# 当前激活版本：pins 指定且目录存在则用它，否则最高已安装版本
+def active_version(name: str) -> str:
+    pv = _pinned_version(clone(name))
+    if len(pv) > 0:
+        if _exists_dir(clone(pkg_dir_of(clone(name), clone(pv)))):
+            return pv
+    return best_version(clone(name))
+
+# ---------- hip.lock ----------
+
+def _lock_path() -> str:
+    return "hip.lock"
+
+# 读取锁里 name 的版本；找不到返回空串
+def lock_ver(name: str) -> str:
+    lp = _lock_path()
+    if _exists_file(clone(lp)) == false:
+        return ""
+    data = read_file(clone(lp))
+    n = _line_count(clone(data))
+    res = ""
+    i = 0
+    while i < n:
+        ln = _line_at(clone(data), i)
+        p = str_find(clone(ln), " ")
+        if p > 0:
+            nm = str_sub(clone(ln), 0, p)
+            if str_eq(clone(nm), clone(name)):
+                rest = str_sub(clone(ln), p + 1, len(ln) - p - 1)
+                q = str_find(clone(rest), " ")
+                if q > 0:
+                    res = str_sub(clone(rest), 0, q)
+                else:
+                    res = clone(rest)
+        i += 1
+    return res
+
+def lock_hash(name: str) -> str:
+    lp = _lock_path()
+    if _exists_file(clone(lp)) == false:
+        return ""
+    data = read_file(clone(lp))
+    n = _line_count(clone(data))
+    res = ""
+    i = 0
+    while i < n:
+        ln = _line_at(clone(data), i)
+        p = str_find(clone(ln), " ")
+        if p > 0:
+            nm = str_sub(clone(ln), 0, p)
+            if str_eq(clone(nm), clone(name)):
+                rest = str_sub(clone(ln), p + 1, len(ln) - p - 1)
+                q = str_find(clone(rest), " ")
+                if q > 0:
+                    res = str_sub(clone(rest), q + 1, len(rest) - q - 1)
+        i += 1
+    return res
+
+# 合并写入一条锁记录（同 name 覆盖），按 name 排序输出。
+# 用临时文件 + 逐行重写实现，避免在 Hi 里操作映射表。
+def _lock_set(name: str, ver: str, h: str) -> int:
+    lp = _lock_path()
+    names: [str] = list_new(512)
+    lines: [str] = list_new(512)
+    cnt = 0
+    if _exists_file(clone(lp)):
+        data = read_file(clone(lp))
+        n = _line_count(clone(data))
+        i = 0
+        while i < n:
+            ln = _line_at(clone(data), i)
+            if len(ln) > 0:
+                p = str_find(clone(ln), " ")
+                if p > 0:
+                    nm = str_sub(clone(ln), 0, p)
+                    if str_eq(clone(nm), clone(name)) == false:
+                        names[cnt] = clone(nm)
+                        lines[cnt] = clone(ln)
+                        cnt += 1
+            i += 1
+    a1 = concat(name, " ")
+    a2 = concat(a1, ver)
+    a3 = concat(a2, " ")
+    newline = concat(a3, clone(h))
+    names[cnt] = clone(name)
+    lines[cnt] = clone(newline)
+    cnt += 1
+    # 按 name 插入排序（cnt 很小，O(n^2) 足够）
+    i = 1
+    while i < cnt:
+        kn = names[i]
+        kl = lines[i]
+        k = i - 1
+        while k >= 0 and str_compare(clone(names[k]), clone(kn)) > 0:
+            names[k + 1] = names[k]
+            lines[k + 1] = lines[k]
+            k -= 1
+        names[k + 1] = kn
+        lines[k + 1] = kl
+        i += 1
+    out = ""
+    i = 0
+    while i < cnt:
+        a = concat(clone(lines[i]), "\n")
+        out = concat(out, a)
+        free_str(a)
+        i += 1
+    write_file(clone(lp), clone(out))
+    return 0
+
+# ---------- 依赖源解析 ----------
+
+# 在 HIP_PATH（冒号分隔）各根目录下找 <name>（版本满足 con），返回源码目录；找不到返回空串
+def _dep_roots() -> str:
+    # 环境变量 HIP_PATH 优先；其次读 hip install --path 写入的 .last_path
+    r = env_or("HIP_PATH", "")
+    if len(r) == 0:
+        pf = concat(hip_home(), "/.last_path")
+        if _exists_file(clone(pf)):
+            t = read_file(clone(pf))
+            # 去掉尾部换行
+            m = len(t)
+            while m > 0 and (byte(t, m - 1) == 10 or byte(t, m - 1) == 13):
+                m -= 1
+            r = str_sub(clone(t), 0, m)
+    return r
+
+def _find_dep_src(name: str, con: str) -> str:
+    roots = _dep_roots()
+    n = _split_cnt(clone(roots), 58)
+    res = ""
+    if len(roots) > 0:
+        i = 0
+        while i < n and len(res) == 0:
+            r = _split_nth(clone(roots), 58, i)
+            cand = path_join(clone(r), clone(name))
+            mf = manifest_of(clone(cand))
+            if _exists_file(clone(mf)):
+                v = toml_get(clone(mf), "package", "version")
+                ok = true
+                if len(con) > 0:
+                    if ver_satisfies(clone(v), clone(con)) == false:
+                        ok = false
+                if ok:
+                    res = clone(cand)
+            i += 1
+    return res
+
+# ---------- 递归安装 ----------
+
+# 返回 0 成功，1 失败。
+# frozen=1 时按 hip.lock 校验，不写锁。
+def _install_src(src: str, frozen: int, depth: int) -> int:
+    if depth > 16:
+        print("[hip] 依赖层级过深（可能存在循环依赖）")
+        return 1
+    m = path_join(clone(src), "hip.toml")
+    if _exists_file(clone(m)) == false:
+        print("[hip] 缺少 hip.toml:", m)
+        return 1
+    nm = toml_get(clone(m), "package", "name")
+    ver = toml_get(clone(m), "package", "version")
+    if len(nm) == 0:
+        print("[hip] 清单缺少 name")
+        return 1
+    if len(ver) == 0:
+        ver = "0.0.0"
+    h = pkg_hash(clone(src))
+    if frozen == 1:
+        lv = lock_ver(clone(nm))
+        lh = lock_hash(clone(nm))
+        if len(lv) == 0:
+            print("[hip] frozen: hip.lock 缺少依赖记录:", nm)
+            return 1
+        if str_eq(clone(lv), clone(ver)) == false:
+            print("[hip] frozen: 版本不一致:", nm, "lock=", lv, "src=", ver)
+            return 1
+        if str_eq(clone(lh), clone(h)) == false:
+            print("[hip] frozen: 内容哈希不一致:", nm)
+            print("  lock =", lh)
+            print("  src  =", h)
+            return 1
+    # 先装依赖（后序）
+    ks = toml_keys(clone(m), "dependencies")
+    kn = _line_count(clone(ks))
+    i = 0
+    while i < kn:
+        k = _line_at(clone(ks), i)
+        if len(k) > 0:
+            con = toml_get(clone(m), "dependencies", clone(k))
+            if _installed_ok(clone(k), clone(con)) == false:
+                ds = _find_dep_src(clone(k), clone(con))
+                if len(ds) == 0:
+                    print("[hip] 依赖未安装:", k, con)
+                    print("      未在 HIP_PATH 找到源码；请用 --path <dir> 或先 hip install 该依赖")
+                    return 1
+                r = _install_src(clone(ds), frozen, depth + 1)
+                if r != 0:
+                    return r
+        i += 1
+    _ensure_home()
+    dest = pkg_dir_of(clone(nm), clone(ver))
+    if _exists_dir(clone(dest)):
+        print("[hip] 已存在，覆盖安装:", dest)
+    _copy_tree(clone(src), clone(dest))
+    if frozen == 0:
+        _lock_set(clone(nm), clone(ver), clone(h))
+        print("[hip] 已安装", nm, ver, "->", dest)
+        print("[hip] 已更新 hip.lock:", nm, ver, h)
+    else:
+        print("[hip] frozen 校验通过:", nm, ver, "->", dest)
+    return 0
+
+# ---------- 命令 ----------
+
+def cmd_version() -> int:
+    print("hip 2.2.0 (Hi 0.1.18 · 本地包管理 + 依赖锁 + 打包)")
+    return 0
+
+def cmd_help() -> int:
+    print("hip 2.2.0 —— Hi 语言包管理器")
+    print("用法:")
+    print("  hip new <name> [dir]             新建包（清单 + 入口）")
+    print("  hip init [name] [dir]           只生成 hip.toml")
+    print("  hip install <dir|zip> [--frozen] [--path <dir>]  安装（递归装依赖，写 hip.lock）")
+    print("  hip remove <name> [version]     卸载")
+    print("  hip list [--all]                列出已安装包（--all 显示全部版本）")
+    print("  hip info <name>                 包信息")
+    print("  hip search <keyword>            搜索已安装包")
+    print("  hip check [manifest]            校验清单")
+    print("  hip paths                       输出包路径（每个包取激活版本）")
+    print("  hip resolve <name> [constraint] 解析入口 .hi")
+    print("  hip config [key] [value]        查看/设置配置")
+    print("  hip doctor                      环境自检")
+    print("  hip pack <dir> [-o out.zip]     打包为 zip 并打印 sha256")
+    print("  hip verify                      按 hip.lock 校验内容哈希")
+    print("  hip versions <name>             列出该包已安装版本")
+    print("  hip pin <name> <version>        指定激活版本")
+    print("  hip active <name>               显示激活版本")
+    print("  hip outdated                    对比 hip.lock 与激活版本")
+    print("  hip --version                   版本")
+    return 0
+
+def cmd_init(name: str, dpath: str) -> int:
+    p = dpath
+    if len(p) == 0:
+        p = "."
+    if _exists_dir(clone(p)) == false:
+        dir_make(clone(p))
+    manifest = path_join(clone(p), "hip.toml")
+    if _exists_file(clone(manifest)):
+        print("[hip] hip.toml 已存在:", manifest)
+        return 0
+    body = concat("[package]\nname = \"", name)
+    a = concat(body, "\"\nversion = \"0.1.0\"\ndescription = \"\"\nhi = \">=0.1.6\"\nentry = \"")
+    b = concat(a, name)
+    c = concat(b, ".hi\"\n\n[dependencies]\n")
+    write_file(manifest, c)
+    print("[hip] 已生成", manifest)
+    return 0
+
+def cmd_new(name: str, dpath: str) -> int:
+    base = dpath
+    if len(base) == 0:
+        base = "."
+    target = path_join(clone(base), clone(name))
+    if _exists_dir(clone(target)):
+        print("[hip] 目录已存在:", target)
+        return 0
+    dir_make(clone(target))
+    cmd_init(clone(name), clone(target))
+    src = concat("def main():\n    print(\"Hello from ", clone(name))
+    a = concat(src, "\")\n")
+    entry = concat(name, ".hi")
+    ep = path_join(clone(target), entry)
+    write_file(ep, a)
+    print("[hip] 已创建包:", target)
+    print("      下一步: hip install", target)
+    return 0
+
+# 列出唯一包名（保持首次出现顺序），lines 存放 name 列表的文本，返回个数
+def _unique_names(dirs: str) -> str:
+    n = _line_count(clone(dirs))
+    seen = "|"
+    out = ""
+    i = 0
+    while i < n:
+        d = _line_at(clone(dirs), i)
+        if len(d) > 0:
+            if str_starts_with(clone(d), ".") == false:
+                p = str_find(clone(d), "-")
+                if p > 0:
+                    nm = str_sub(clone(d), 0, p)
+                    key = concat("|", clone(nm))
+                    key2 = concat(clone(key), "|")
+                    if str_contains(clone(seen), clone(key2)) == false:
+                        seen = concat(seen, clone(key2))
+                        a = concat(clone(nm), "\n")
+                        out = concat(out, a)
+        i += 1
+    return out
+
+def cmd_list(allflag: int) -> int:
+    pd = pkg_dir()
+    if _exists_dir(clone(pd)) == false:
+        print("[hip] 暂无已注册包（目录:", pd, ")")
+        return 0
+    data = dir_list(clone(pd))
+    if allflag == 1:
+        names = _unique_names(clone(data))
+        nn = _line_count(clone(names))
+        i = 0
+        while i < nn:
+            nm = _line_at(clone(names), i)
+            if len(nm) > 0:
+                av = active_version(clone(nm))
+                vl = ver_list(clone(nm))
+                nv = _line_count(clone(vl))
+                plist = ""
+                j = 0
+                while j < nv:
+                    dd = _line_at(clone(vl), j)
+                    if len(dd) > 0:
+                        p = str_find(clone(dd), "-")
+                        if p >= 0:
+                            v = str_sub(clone(dd), p + 1, len(dd) - p - 1)
+                            if len(plist) > 0:
+                                plist = concat(plist, ", ")
+                            plist = concat(plist, clone(v))
+                    j += 1
+                print(" ", nm, "激活=", av, "已装=[", plist, "]")
+            i += 1
+        return 0
+    n = _line_count(clone(data))
+    cnt = 0
+    i = 0
+    while i < n:
+        d = _line_at(clone(data), i)
+        if len(d) > 0:
+            if str_starts_with(clone(d), ".") == false:
+                p = str_find(clone(d), "-")
+                if p > 0:
+                    nm = str_sub(clone(d), 0, p)
+                    ver = str_sub(clone(d), p + 1, len(d) - p - 1)
+                    print(" ", nm, ver)
+                else:
+                    print(" ", d)
+                cnt += 1
+        i += 1
+    if cnt == 0:
+        print("[hip] 暂无已注册包（目录:", pd, ")")
+    else:
+        print(concat("[hip] 共 ", concat(i2s(cnt), " 个包目录")))
+    return 0
+
+def cmd_info(name: str) -> int:
+    ver = best_version(clone(name))
+    if len(ver) == 0:
+        print("[hip] 未安装:", name)
+        return 0
+    m = pkg_manifest(clone(name), clone(ver))
+    e = pkg_entry(clone(name), clone(ver))
+    print("name        =", name)
+    print("version     =", ver)
+    print("description =", toml_get(clone(m), "package", "description"))
+    print("entry       =", toml_get(clone(m), "package", "entry"))
+    print("manifest    =", m)
+    if _exists_file(clone(e)):
+        print("entry_file  = OK")
+    else:
+        print("entry_file  = 缺失:", e)
+    d = pkg_dir_of(clone(name), clone(ver))
+    print("active      =", active_version(clone(name)))
+    print("hash        =", pkg_hash(clone(d)))
+    ks = toml_keys(clone(m), "dependencies")
+    if len(ks) > 0:
+        print("dependencies:")
+        kn = _line_count(clone(ks))
+        i = 0
+        while i < kn:
+            k = _line_at(clone(ks), i)
+            if len(k) > 0:
+                print("  -", k, "=", toml_get(clone(m), "dependencies", clone(k)))
+            i += 1
+    return 0
+
+def cmd_search(kw: str) -> int:
+    pd = pkg_dir()
+    if _exists_dir(clone(pd)) == false:
+        print("[hip] 无已安装包")
+        return 0
+    data = dir_list(clone(pd))
+    n = _line_count(clone(data))
+    hit = 0
+    i = 0
+    while i < n:
+        d = _line_at(clone(data), i)
+        if len(d) > 0:
+            m = manifest_of(path_join(clone(pd), clone(d)))
+            nm = toml_get(clone(m), "package", "name")
+            ds = toml_get(clone(m), "package", "description")
+            if str_contains(clone(nm), clone(kw)):
+                print(" ", d, "|", nm, "|", ds)
+                hit += 1
+            else:
+                if str_contains(clone(ds), clone(kw)):
+                    print(" ", d, "|", nm, "|", ds)
+                    hit += 1
+        i += 1
+    if hit == 0:
+        print("[hip] 未找到匹配:", kw)
+    return 0
+
+# 解压 zip 到临时目录，返回解压目录（找不到返回空串）
+def _unzip_to_tmp(zpath: str) -> str:
+    tdir = hip_shim_temp_dir("hip_unzip")
+    if len(tdir) == 0:
+        return ""
+    rc = hip_shim_unzip(clone(zpath), clone(tdir))
+    if rc != 0:
+        free_str(tdir)
+        return ""
+    return tdir
+
+# 在解压目录里定位含 hip.toml 的包根：先看顶层，再看一级子目录
+def _locate_root(tdir: str) -> str:
+    mf = manifest_of(clone(tdir))
+    if _exists_file(clone(mf)):
+        return clone(tdir)
+    data = dir_list(clone(tdir))
+    n = _line_count(clone(data))
+    res = ""
+    i = 0
+    while i < n:
+        d = _line_at(clone(data), i)
+        if len(d) > 0:
+            cand = path_join(clone(tdir), clone(d))
+            if _exists_dir(clone(cand)):
+                m2 = manifest_of(clone(cand))
+                if _exists_file(clone(m2)):
+                    if len(res) == 0:
+                        res = clone(cand)
+        i += 1
+    return res
+
+def cmd_install(path: str, frozen: int) -> int:
+    src = clone(path)
+    tmp = ""
+    n = len(src)
+    iszip = false
+    if n > 4:
+        tail = str_sub(clone(src), n - 4, 4)
+        if str_eq(clone(tail), ".zip"):
+            iszip = true
+    if iszip:
+        if _exists_file(clone(src)) == false:
+            print("[hip] 压缩包不存在:", src)
+            return 1
+        tmp = _unzip_to_tmp(clone(src))
+        if len(tmp) == 0:
+            print("[hip] 解压失败:", src)
+            return 1
+        root = _locate_root(clone(tmp))
+        if len(root) == 0:
+            print("[hip] 压缩包里找不到 hip.toml:", src)
+            return 1
+        src = clone(root)
+    r = _install_src(clone(src), frozen, 0)
+    return r
+
+def cmd_remove(name: str, ver: str) -> int:
+    pd = pkg_dir()
+    if len(ver) > 0:
+        dest = pkg_dir_of(clone(name), clone(ver))
+        if _exists_dir(clone(dest)) == false:
+            print("[hip] 未安装:", dest)
+        else:
+            r = hip_shim_remove_all(clone(dest))
+            print("[hip] 已卸载:", dest)
+    else:
+        data = dir_list(clone(pd))
+        n = _line_count(clone(data))
+        pre = concat(clone(name), "-")
+        i = 0
+        while i < n:
+            d = _line_at(clone(data), i)
+            if len(d) >= len(pre):
+                if str_starts_with(clone(d), clone(pre)) == true:
+                    full = path_join(clone(pd), clone(d))
+                    r = hip_shim_remove_all(clone(full))
+                    free_str(full)
+            free_str(d)
+            i += 1
+        free_str(pre)
+        free_str(data)
+        print("[hip] 已卸载全部版本:", name)
+    return 0
+
+def cmd_check(manifest: str) -> int:
+    mf = manifest
+    if len(mf) == 0:
+        mf = "hip.toml"
+    if _exists_file(clone(mf)) == false:
+        print("[hip] 清单不存在:", mf)
+        return 1
+    nm = toml_get(clone(mf), "package", "name")
+    ver = toml_get(clone(mf), "package", "version")
+    en = toml_get(clone(mf), "package", "entry")
+    bad = 0
+    if len(nm) == 0:
+        print("  [x] 缺少 [package] name")
+        bad += 1
+    if len(ver) == 0:
+        print("  [x] 缺少 [package] version")
+        bad += 1
+    if len(en) == 0:
+        print("  [x] 缺少 [package] entry")
+        bad += 1
+    else:
+        d = path_dirname(clone(mf))
+        ep = path_join(clone(d), clone(en))
+        if _exists_file(clone(ep)) == false:
+            print("  [x] 入口文件不存在:", ep)
+            bad += 1
+    ks = toml_keys(clone(mf), "dependencies")
+    kn = _line_count(clone(ks))
+    i = 0
+    while i < kn:
+        k = _line_at(clone(ks), i)
+        if len(k) > 0:
+            c = toml_get(clone(mf), "dependencies", clone(k))
+            if len(best_version(clone(k))) == 0:
+                print("  [!] 依赖未安装:", k, c)
+        i += 1
+    if bad == 0:
+        print("[hip] 清单校验通过:", mf)
+        print("  name =", nm, "| version =", ver, "| entry =", en)
+        return 0
+    print("[hip] 清单校验失败，错误数:", bad)
+    return 1
+
+def cmd_paths() -> int:
+    pd = pkg_dir()
+    if _exists_dir(clone(pd)) == false:
+        print(pd)
+        return 0
+    data = dir_list(clone(pd))
+    names = _unique_names(clone(data))
+    nn = _line_count(clone(names))
+    line = ""
+    i = 0
+    while i < nn:
+        nm = _line_at(clone(names), i)
+        if len(nm) > 0:
+            av = active_version(clone(nm))
+            if len(av) > 0:
+                full = pkg_dir_of(clone(nm), clone(av))
+                if len(line) == 0:
+                    line = clone(full)
+                else:
+                    a = concat(line, ":")
+                    line = concat(a, clone(full))
+        i += 1
+    if len(line) == 0:
+        line = clone(pd)
+    print(line)
+    return 0
+
+def cmd_resolve(name: str, con: str) -> int:
+    data = ver_list(clone(name))
+    n = _line_count(clone(data))
+    if n <= 0:
+        print("NOTFOUND")
+        return 0
+    best = ""
+    i = 0
+    while i < n:
+        d = _line_at(clone(data), i)
+        if len(d) > 0:
+            p = str_find(clone(d), "-")
+            if p >= 0:
+                v = str_sub(clone(d), p + 1, len(d) - p - 1)
+                ok = true
+                if len(con) > 0:
+                    if ver_satisfies(clone(v), clone(con)) == false:
+                        ok = false
+                if ok:
+                    if len(best) == 0:
+                        best = clone(v)
+                    else:
+                        if ver_cmp(clone(v), clone(best)) > 0:
+                            best = clone(v)
+        i += 1
+    if len(best) == 0:
+        print("NOTFOUND")
+        return 0
+    e = pkg_entry(clone(name), clone(best))
+    print(e)
+    return 0
+
+def cmd_config(key: str, val: str) -> int:
+    _ensure_home()
+    h = hip_home()
+    cfg = path_join(clone(h), "config.txt")
+    if len(key) == 0:
+        if _exists_file(clone(cfg)):
+            data = read_file(clone(cfg))
+            print(data)
+            free_str(data)
+        else:
+            print("[hip] 配置为空")
+        return 0
+    if len(val) > 0:
+        old = ""
+        if _exists_file(clone(cfg)):
+            old = read_file(clone(cfg))
+        out = ""
+        n = _line_count(clone(old))
+        pre = concat(clone(key), "=")
+        i = 0
+        while i < n:
+            ln = _line_at(clone(old), i)
+            keep = true
+            if len(ln) >= len(pre):
+                if str_starts_with(clone(ln), clone(pre)) == true:
+                    keep = false
+            if keep:
+                t = concat(clone(ln), "\n")
+                out = concat(out, t)
+                free_str(t)
+            free_str(ln)
+            i += 1
+        free_str(pre)
+        line = concat(clone(key), "=")
+        line2 = concat(line, clone(val))
+        line3 = concat(line2, "\n")
+        out = concat(out, line3)
+        free_str(line3)
+        w = write_file(clone(cfg), clone(out))
+        free_str(out)
+        if len(old) > 0:
+            free_str(old)
+        print("[hip] 已设置", key, "=", val)
+    else:
+        got = ""
+        if _exists_file(clone(cfg)):
+            data = read_file(clone(cfg))
+            n = _line_count(clone(data))
+            pre = concat(clone(key), "=")
+            i = 0
+            found = false
+            while i < n and found == false:
+                ln = _line_at(clone(data), i)
+                if len(ln) >= len(pre):
+                    if str_starts_with(clone(ln), clone(pre)) == true:
+                        got = str_sub(clone(ln), len(pre), len(ln) - len(pre))
+                        found = true
+                free_str(ln)
+                i += 1
+            free_str(pre)
+            free_str(data)
+        print(key, "=", got)
+    return 0
+
+def cmd_doctor() -> int:
+    h = hip_home()
+    pd = pkg_dir()
+    print("[hip] doctor")
+    print("  HIP_HOME   =", h)
+    if _exists_dir(clone(h)):
+        print("  home       = OK")
+    else:
+        print("  home       = 缺失（运行 hip init 或 hip install 会自动创建）")
+    if _exists_dir(clone(pd)):
+        n = dir_count(clone(pd))
+        print("  packages   =", pd, "（", n, " 项）")
+    else:
+        print("  packages   = 缺失:", pd)
+    cv = _cmd_first_line("hic --version")
+    if len(cv) == 0:
+        cv = _cmd_first_line("hi --version")
+    if len(cv) == 0:
+        cv = "未在 PATH（可用 HIP_HIC 指定路径）"
+    print("  compiler   =", cv)
+    if _exists_dir("stdlib"):
+        print("  stdlib     = ./stdlib OK")
+    else:
+        print("  stdlib     = 当前目录无 stdlib/（编译时请设置 HI_STDLIB）")
+    print("  HIP_PATH   =", env_or("HIP_PATH", "（未设置）"))
+    if _exists_file("hip.lock"):
+        print("  hip.lock   = 当前目录存在")
+    else:
+        print("  hip.lock   = 当前目录无")
+    return 0
+
+def cmd_pack(dir: str, out: str) -> int:
+    if _exists_dir(clone(dir)) == false:
+        print("[hip] 目录不存在:", dir)
+        return 1
+    m = path_join(clone(dir), "hip.toml")
+    if _exists_file(clone(m)) == false:
+        print("[hip] 缺少 hip.toml:", m)
+        return 1
+    nm = toml_get(clone(m), "package", "name")
+    ver = toml_get(clone(m), "package", "version")
+    if len(nm) == 0:
+        print("[hip] 清单缺少 name")
+        return 1
+    if len(ver) == 0:
+        ver = "0.0.0"
+    folder = concat(clone(nm), "-")
+    folder = concat(folder, clone(ver))
+    target = out
+    if len(target) == 0:
+        target = concat(clone(folder), ".zip")
+    rc = hip_shim_zip_dir(clone(dir), clone(folder), clone(target))
+    if rc != 0:
+        print("[hip] 打包失败（需要 zip 命令）")
+        return 1
+    h = hip_shim_sha256_file(clone(target))
+    print("[hip] 已打包", nm, ver, "->", target)
+    print("[hip] sha256 =", h)
+    print("[hip] 安装: hip install", target)
+    return 0
+
+def cmd_verify() -> int:
+    lp = _lock_path()
+    if _exists_file(clone(lp)) == false:
+        print("[hip] 当前目录没有 hip.lock")
+        return 1
+    data = read_file(clone(lp))
+    n = _line_count(clone(data))
+    bad = 0
+    checked = 0
+    i = 0
+    while i < n:
+        ln = _line_at(clone(data), i)
+        if len(ln) > 0:
+            p = str_find(clone(ln), " ")
+            if p > 0:
+                nm = str_sub(clone(ln), 0, p)
+                rest = str_sub(clone(ln), p + 1, len(ln) - p - 1)
+                q = str_find(clone(rest), " ")
+                ver = clone(rest)
+                lh = ""
+                if q > 0:
+                    ver = str_sub(clone(rest), 0, q)
+                    lh = str_sub(clone(rest), q + 1, len(rest) - q - 1)
+                dest = pkg_dir_of(clone(nm), clone(ver))
+                if _exists_dir(clone(dest)) == false:
+                    print("MISSING", nm, ver)
+                    bad += 1
+                else:
+                    cur = pkg_hash(clone(dest))
+                    if str_eq(clone(cur), clone(lh)):
+                        print("OK", nm, ver)
+                        checked += 1
+                    else:
+                        print("MISMATCH", nm, ver)
+                        bad += 1
+        i += 1
+    print("[hip] 校验完成: OK", checked, "| 失败", bad)
+    if bad > 0:
+        return 1
+    return 0
+
+def cmd_versions(name: str) -> int:
+    data = ver_list(clone(name))
+    n = _line_count(clone(data))
+    if n <= 0:
+        print("[hip] 未安装:", name)
+        return 0
+    i = 0
+    while i < n:
+        d = _line_at(clone(data), i)
+        if len(d) > 0:
+            p = str_find(clone(d), "-")
+            if p >= 0:
+                v = str_sub(clone(d), p + 1, len(d) - p - 1)
+                print(v)
+        i += 1
+    return 0
+
+# 写入 pins.txt：去掉该包旧记录后追加一行
+def cmd_pin(name: str, ver: str) -> int:
+    dest = pkg_dir_of(clone(name), clone(ver))
+    if _exists_dir(clone(dest)) == false:
+        print("[hip] 未安装该版本:", name, ver)
+        return 1
+    _ensure_home()
+    pf = _pins_path()
+    out = ""
+    if _exists_file(clone(pf)):
+        data = read_file(clone(pf))
+        n = _line_count(clone(data))
+        i = 0
+        while i < n:
+            ln = _line_at(clone(data), i)
+            if len(ln) > 0:
+                p = str_find(clone(ln), " ")
+                keep = true
+                if p > 0:
+                    nm = str_sub(clone(ln), 0, p)
+                    if str_eq(clone(nm), clone(name)):
+                        keep = false
+                if keep:
+                    a = concat(clone(ln), "\n")
+                    out = concat(out, a)
+            i += 1
+    a1 = concat(name, " ")
+    a2 = concat(a1, ver)
+    a3 = concat(a2, "\n")
+    out = concat(out, a3)
+    write_file(clone(pf), clone(out))
+    print("[hip] 已激活", name, ver)
+    return 0
+
+def cmd_active(name: str) -> int:
+    av = active_version(clone(name))
+    if len(av) == 0:
+        print("NOTFOUND")
+        return 0
+    print(av)
+    return 0
+
+def cmd_outdated() -> int:
+    lp = _lock_path()
+    if _exists_file(clone(lp)) == false:
+        print("[hip] 当前目录没有 hip.lock")
+        return 0
+    pd = pkg_dir()
+    data = dir_list(clone(pd))
+    names = _unique_names(clone(data))
+    n = _line_count(clone(names))
+    diff = 0
+    i = 0
+    while i < n:
+        nm = _line_at(clone(names), i)
+        if len(nm) > 0:
+            lv = lock_ver(clone(nm))
+            av = active_version(clone(nm))
+            if len(lv) > 0:
+                if str_eq(clone(lv), clone(av)) == false:
+                    print(" ", nm, "lock=", lv, "active=", av)
+                    diff += 1
+        i += 1
+    if diff == 0:
+        print("[hip] 全部与 hip.lock 一致")
+    return 0
+
+def main() -> int:
+    n = argc()
+    if n < 2:
+        cmd_help()
+        return 0
+    cmd = argv(1)
+    if str_eq(clone(cmd), "--version"):
+        return cmd_version()
+    if str_eq(clone(cmd), "-V"):
+        return cmd_version()
+    if str_eq(clone(cmd), "-h"):
+        return cmd_help()
+    if str_eq(clone(cmd), "--help"):
+        return cmd_help()
+    if str_eq(clone(cmd), "help"):
+        return cmd_help()
+    if str_eq(clone(cmd), "new"):
+        if n < 3:
+            print("[hip] 用法: hip new <name> [dir]")
+            return 0
+        d = ""
+        if n >= 4:
+            d = argv(3)
+        return cmd_new(argv(2), d)
+    if str_eq(clone(cmd), "init"):
+        nm = "package"
+        d = ""
+        if n >= 3:
+            nm = argv(2)
+        if n >= 4:
+            d = argv(3)
+        return cmd_init(nm, d)
+    if str_eq(clone(cmd), "install"):
+        if n < 3:
+            print("[hip] 用法: hip install <dir|zip> [--frozen] [--path <dir>]")
+            return 0
+        target = ""
+        frozen = 0
+        i = 2
+        while i < n:
+            a = argv(i)
+            if str_eq(clone(a), "--frozen"):
+                frozen = 1
+            else:
+                if str_eq(clone(a), "--path") and i + 1 < n:
+                    i += 1
+                    pv = argv(i)
+                    # Hi 没有 setenv：把查找根写入 $HIP_HOME/.last_path，
+                    # _find_dep_src 在 HIP_PATH 为空时回退读它。
+                    pfile = concat(hip_home(), "/.last_path")
+                    if _exists_dir(clone(hip_home())) == false:
+                        _ensure_home()
+                    write_file(clone(pfile), clone(pv))
+                else:
+                    if len(target) == 0:
+                        target = clone(a)
+            i += 1
+        if len(target) == 0:
+            print("[hip] 用法: hip install <dir|zip> [--frozen] [--path <dir>]")
+            return 0
+        return cmd_install(clone(target), frozen)
+    if str_eq(clone(cmd), "remove"):
+        if n < 3:
+            print("[hip] 用法: hip remove <name> [version]")
+            return 0
+        v = ""
+        if n >= 4:
+            v = argv(3)
+        return cmd_remove(argv(2), v)
+    if str_eq(clone(cmd), "list"):
+        allf = 0
+        i = 2
+        while i < n:
+            if str_eq(clone(argv(i)), "--all"):
+                allf = 1
+            i += 1
+        return cmd_list(allf)
+    if str_eq(clone(cmd), "info"):
+        if n < 3:
+            print("[hip] 用法: hip info <name>")
+            return 0
+        return cmd_info(argv(2))
+    if str_eq(clone(cmd), "search"):
+        if n < 3:
+            print("[hip] 用法: hip search <keyword>")
+            return 0
+        return cmd_search(argv(2))
+    if str_eq(clone(cmd), "check"):
+        mf = ""
+        if n >= 3:
+            mf = argv(2)
+        return cmd_check(mf)
+    if str_eq(clone(cmd), "paths"):
+        return cmd_paths()
+    if str_eq(clone(cmd), "resolve"):
+        if n < 3:
+            print("[hip] 用法: hip resolve <name> [constraint]")
+            return 0
+        con = ""
+        if n >= 4:
+            con = argv(3)
+        return cmd_resolve(argv(2), con)
+    if str_eq(clone(cmd), "config"):
+        k = ""
+        v = ""
+        if n >= 3:
+            k = argv(2)
+        if n >= 4:
+            v = argv(3)
+        return cmd_config(k, v)
+    if str_eq(clone(cmd), "doctor"):
+        return cmd_doctor()
+    if str_eq(clone(cmd), "pack"):
+        if n < 3:
+            print("[hip] 用法: hip pack <dir> [-o out.zip]")
+            return 0
+        out = ""
+        i = 3
+        while i < n:
+            if str_eq(clone(argv(i)), "-o") and i + 1 < n:
+                i += 1
+                out = argv(i)
+            i += 1
+        return cmd_pack(argv(2), out)
+    if str_eq(clone(cmd), "verify"):
+        return cmd_verify()
+    if str_eq(clone(cmd), "versions"):
+        if n < 3:
+            print("[hip] 用法: hip versions <name>")
+            return 0
+        return cmd_versions(argv(2))
+    if str_eq(clone(cmd), "pin"):
+        if n < 4:
+            print("[hip] 用法: hip pin <name> <version>")
+            return 0
+        return cmd_pin(argv(2), argv(3))
+    if str_eq(clone(cmd), "active"):
+        if n < 3:
+            print("[hip] 用法: hip active <name>")
+            return 0
+        return cmd_active(argv(2))
+    if str_eq(clone(cmd), "outdated"):
+        return cmd_outdated()
+    print("[hip] 未知命令:", cmd)
+    cmd_help()
+    return 1

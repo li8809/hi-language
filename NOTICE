@@ -1,0 +1,19 @@
+# NOTICE（第三方组件与许可证）
+
+Hi 语言项目自身代码采用 GPL-3.0-or-later，标准库采用 MPL-2.0，语言规范与文档采用 CC-BY-4.0（详见 [`LICENSING.md`](LICENSING.md)）。
+
+本项目在构建与运行中使用以下第三方组件，其版权归各自作者所有，遵循各自许可证：
+
+| 组件 | 用途 | 许可证 |
+|---|---|---|
+| LLVM 18（`llvm-sys` 绑定，静态链接） | `hi` 编译器后端代码生成 | Apache-2.0 WITH LLVM-exception |
+| Rust 依赖（见各 `Cargo.toml` / `Cargo.lock`：`egui`、`eframe`、`serde`、`serde_json` 等） | 编译器、IDE、启动器与适配层 | 以各 crate 声明为准（多为 MIT / Apache-2.0） |
+| Electron（`adapters/electron`） | 桌面宿主适配 | MIT |
+| Tauri 2（`adapters/tauri`） | 桌面宿主适配 | MIT / Apache-2.0 |
+| `@vercel/blob`（`web/package.json`） | 官网 Vercel 部署时对象存储 SDK | Apache-2.0 |
+
+说明：
+1. 上述依赖均允许商业使用与再分发；本项目未修改其源码。
+2. `hi` 编译器编译生成的用户程序不链接本项目的 GPL 代码，不因编译行为而被 GPL 传染。
+3. 发布打包或再分发二进制时，请保留本文件与对应许可证文本。
+4. 如新增依赖，须在并入主仓库前完成许可证审查（允许 MIT / BSD / Apache-2.0 / MPL-2.0 / LGPL 等可闭源商业再分发的许可），并更新本清单。

@@ -1,0 +1,1330 @@
+# HiIDE 1.5.0 —— 用 Hi 语言编写的终端集成开发环境（便携版）
+# 1.5.0 新增：多步撤销栈 undo（50 步环形快照，跨 open 会话保留）、整词重命名 rename <old> <new>
+#             （跳过注释与字符串字面量，常量时间缓冲预算两遍扫描）、源码格式化 fmt（行首 Tab 转 4 空格 + 去行尾空白）；
+#             关键字高亮对齐 0.1.16 词法表（补 match/case/enum/True/False/extern/spawn 等，去 pass）；
+#             编译器自动探测优先 hi_v0.1.18 / hic_v0.1.18。
+# 特性：文件浏览/打开、按行编辑（替换/插入/删除）、查找/工作区检索、符号列表、
+#       文件统计、语法高亮、补全、语法检查、编译、运行、错误日志展示
+# 路径解析优先级：命令行参数 > HI_STDLIB/HI 环境变量 > bundled bin/ > PATH
+#   用法：hiide [hi路径] [hic路径] [stdlib路径]
+#   paths 命令可查看当前解析到的编译器与标准库路径
+# 依赖标准库模块：string / io / env / path。两个编译器均可编译本程序。
+
+use "string"
+use "io"
+use "env"
+use "path"
+
+# ---------- 便携版路径探测 / 运行时垫片（跨平台） ----------
+
+extern "hi_shim_is_file" hip_is_file(p: str) -> int
+extern "hi_shim_is_dir" hip_is_dir(p: str) -> int
+extern "hi_shim_is_exec" hip_is_exec(p: str) -> int
+extern "hi_shim_dir_list" hip_dir_list(p: str) -> str
+extern "hi_shim_walk_files" hip_walk_files(p: str) -> str
+extern "hi_shim_read_line" hip_read_line(prompt: str) -> str
+extern "hi_shim_temp_path" hip_temp_path(name: str) -> str
+extern "hi_shim_exec_out" hip_exec_out(cmd: str) -> str
+extern "hi_shim_setenv" hip_setenv(name: str, value: str) -> int
+
+def _log_path(name: str) -> str:
+    return hip_temp_path(clone(name))
+
+def _quote(s: str) -> str:
+    a = concat("\"", clone(s))
+    b = concat(a, "\"")
+    free_str(a)
+    return b
+
+# 判断某可执行文件是否存在且可执行
+def _exists_exec(p: str) -> bool:
+    if hip_is_exec(p) == 1:
+        return true
+    return false
+
+# 判断目录是否存在
+def _exists_dir(p: str) -> bool:
+    if hip_is_dir(p) == 1:
+        return true
+    return false
+
+# ---------- 通用文本工具 ----------
+
+# 统计文本行数（末行无换行也计）
+def count_lines(s: str) -> int:
+    n = len(s)
+    if n == 0:
+        return 0
+    lines = 1
+    i = 0
+    while i < n:
+        if byte(s, i) == 10:
+            lines += 1
+        i += 1
+    if byte(s, n - 1) == 10:
+        lines -= 1
+    return lines
+
+# 返回第 skip 个空格分隔字段及其后所有内容（用于带空格的命令参数）
+def tail_text(s: str, skip: int) -> str:
+    n = len(s)
+    i = 0
+    fields = 0
+    token_start = -1
+    while i <= n:
+        is_space = false
+        if i == n:
+            is_space = true
+        else:
+            if byte(s, i) == 32:
+                is_space = true
+        if is_space:
+            if token_start >= 0:
+                if fields == skip:
+                    return str_sub(s, token_start, n - token_start)
+                fields += 1
+                token_start = -1
+        else:
+            if token_start < 0:
+                token_start = i
+        i += 1
+    empty = alloc_bytes(1)
+    byte_put(empty, 0, 0)
+    return empty
+
+# 取第 index 个空格分隔字段（index 从 0 开始）
+def field_at(s: str, index: int) -> str:
+    return str_split_nth(s, 32, index)
+
+# 生成 n 个空格组成的字符串（用于 Hi 缩进）
+def spaces(n: int) -> str:
+    if n < 0:
+        n = 0
+    out = alloc_bytes(n + 1)
+    i = 0
+    while i < n:
+        byte_put(out, i, 32)
+        i += 1
+    byte_put(out, n, 0)
+    return out
+
+# 从命令行读入一条指令（借运行时垫片读 stdin；EOF 收敛为 quit）
+def prompt() -> str:
+    line = hip_read_line("hiide> ")
+    if str_eq(clone(line), "__HI_EOF__") == true:
+        free_str(line)
+        return "quit"
+    return line
+
+# 显示日志文件中的内容
+def show_log(path: str) -> int:
+    data = read_file(path)
+    n = len(data)
+    if n > 0:
+        print(data)
+    free_str(data)
+    return n
+
+# ---------- 文件编辑 ----------
+
+# 打开并显示文件（带行号）
+def show_file(path: str) -> int:
+    data = read_file(path)
+    size = len(data)
+    n = 0
+    if size > 0:
+        n = 1
+        k = 0
+        while k < size:
+            if byte(data, k) == 10:
+                n += 1
+            k += 1
+        if byte(data, size - 1) == 10:
+            n -= 1
+    if n == 0:
+        print("(空文件)")
+    i = 0
+    while i < n:
+        line = str_split_nth(clone(data), 10, i)
+        num = i2s(i)
+        print(num, line)
+        free_str(num)
+        free_str(line)
+        i += 1
+    free_str(data)
+    return n
+
+# 替换指定行（index 从 0 开始）；index 越界则追加到末尾
+def replace_line(path: str, index: int, newline: str) -> int:
+    data = read_file(path)
+    size = len(data)
+    n = 0
+    if size > 0:
+        n = 1
+        k = 0
+        while k < size:
+            if byte(data, k) == 10:
+                n += 1
+            k += 1
+        if byte(data, size - 1) == 10:
+            n -= 1
+    out = alloc_bytes(1)
+    byte_put(out, 0, 0)
+    i = 0
+    while i < n:
+        if i > 0:
+            tmp0 = concat(out, "\n")
+            free_str(out)
+            out = tmp0
+        tmp1: str = ""
+        if i == index:
+            tmp1 = concat(out, newline)
+        else:
+            line = str_split_nth(clone(data), 10, i)
+            tmp1 = concat(out, line)
+            free_str(line)
+        free_str(out)
+        out = tmp1
+        i += 1
+    if index >= n:
+        if n > 0:
+            tmp2 = concat(out, "\n")
+            free_str(out)
+            out = tmp2
+        tmp3 = concat(out, newline)
+        free_str(out)
+        out = tmp3
+    tmp4 = concat(out, "\n")
+    free_str(out)
+    out = tmp4
+    free_str(data)
+    w = write_file(path, out)
+    free_str(out)
+    return w
+
+# 在文件末尾追加一行
+def append_line(path: str, newline: str) -> int:
+    data = read_file(path)
+    n = len(data)
+    out = alloc_bytes(1)
+    byte_put(out, 0, 0)
+    tmp0 = concat(out, clone(data))
+    free_str(out)
+    out = tmp0
+    if n > 0:
+        if byte(data, n - 1) != 10:
+            tmp1 = concat(out, "\n")
+            free_str(out)
+            out = tmp1
+    tmp2 = concat(out, clone(newline))
+    free_str(out)
+    out = tmp2
+    tmp3 = concat(out, "\n")
+    free_str(out)
+    out = tmp3
+    free_str(data)
+    w = write_file(path, out)
+    free_str(out)
+    return w
+
+# ---------- 编译 / 运行集成 ----------
+
+# 调用编译器执行 check，输出合并写入临时日志
+def run_check(compiler: str, path: str, stdlib: str) -> int:
+    r = hip_setenv("HI_STDLIB", clone(stdlib))
+    a = concat(_quote(clone(compiler)), " check ")
+    b = concat(a, _quote(clone(path)))
+    c = concat(b, " 2>&1")
+    out = hip_exec_out(clone(c))
+    lp = _log_path("hiide_check_v1.0.log")
+    write_file(clone(lp), clone(out))
+    free_str(out)
+    return 0
+
+# 调用编译器执行 build，输出合并写入临时日志
+def run_build(compiler: str, path: str, stdlib: str, out_path: str) -> int:
+    r = hip_setenv("HI_STDLIB", clone(stdlib))
+    a = concat(_quote(clone(compiler)), " build ")
+    b = concat(a, _quote(clone(path)))
+    c = concat(b, " -o ")
+    d = concat(c, _quote(clone(out_path)))
+    e = concat(d, " 2>&1")
+    out = hip_exec_out(clone(e))
+    lp = _log_path("hiide_build_v1.0.log")
+    write_file(clone(lp), clone(out))
+    free_str(out)
+    return 0
+
+# 运行构建产物，输出合并写入临时日志
+def run_program(prog: str) -> int:
+    a = concat(_quote(clone(prog)), " 2>&1")
+    out = hip_exec_out(clone(a))
+    lp = _log_path("hiide_run_v1.0.log")
+    write_file(clone(lp), clone(out))
+    free_str(out)
+    return 0
+
+# ---------- 主循环 ----------
+
+# ---------- v1.2 增强：语法高亮 / 补全 / 错误定位 ----------
+
+# ANSI 转义前缀 ESC
+def _esc() -> str:
+    e = alloc_bytes(2)
+    byte_put(e, 0, 27)
+    byte_put(e, 1, 0)
+    return e
+
+# 生成着色文本：\x1b[<code>m<text>\x1b[0m
+def _ansi(code: str, text: str) -> str:
+    e1 = _esc()
+    e2 = _esc()
+    p1 = concat(clone(e1), "[")
+    p2 = concat(clone(p1), code)
+    free_str(p1)
+    p3 = concat(clone(p2), "m")
+    free_str(p2)
+    p4 = concat(clone(p3), clone(text))
+    free_str(p3)
+    p5 = concat(clone(p4), clone(e2))
+    free_str(p4)
+    p6 = concat(clone(p5), "[0m")
+    free_str(p5)
+    free_str(e1)
+    free_str(e2)
+    return p6
+
+# 判断字符是否为标识符字符（字母/数字/下划线）
+def _is_ident_char(c: int) -> bool:
+    if c >= 97 and c <= 122:
+        return true
+    if c >= 65 and c <= 90:
+        return true
+    if c >= 48 and c <= 57:
+        return true
+    if c == 95:
+        return true
+    return false
+
+# 判断单词是否为 Hi 关键字
+def _is_keyword(w: str) -> bool:
+    kws = "def return if elif else while for in use extern struct enum match case true false True False and or not async spawn join parallel break continue int str bool float print"
+    n = len(kws)
+    i = 0
+    while i < n:
+        e = i
+        while e < n and byte(kws, e) != 32:
+            e += 1
+        kw = _hi_slice(clone(kws), i, e)
+        if str_eq(clone(w), clone(kw)) == true:
+            free_str(kw)
+            return true
+        free_str(kw)
+        i = e + 1
+    return false
+
+def _hi_slice(s: str, start: int, end: int) -> str:
+    cnt = end - start
+    if cnt < 0:
+        cnt = 0
+    out = alloc_bytes(cnt + 1)
+    j = 0
+    while j < cnt:
+        byte_put(out, j, byte(s, start + j))
+        j += 1
+    byte_put(out, cnt, 0)
+    return out
+
+# 对单行着色：关键字=青色(36)，字符串=黄(33)，数字=绿(32)，注释=灰(90)
+# 对单词着色：关键字青色，其它原样。消费 seg 所有权。
+def _ansi_prefix(code: str) -> str:
+    e = _esc()
+    p1 = concat(clone(e), "[")
+    p2 = concat(clone(p1), code)
+    free_str(p1)
+    p3 = concat(clone(p2), "m")
+    free_str(p2)
+    free_str(e)
+    return p3
+
+def _ansi_suffix() -> str:
+    e = _esc()
+    p1 = concat(clone(e), "[0m")
+    free_str(e)
+    return p1
+
+def color_word(seg: str) -> str:
+    kw = _is_keyword(clone(seg))
+    prefix = _hi_empty()
+    suffix = _hi_empty()
+    if kw == true:
+        free_str(prefix)
+        prefix = _ansi_prefix("36")
+        free_str(suffix)
+        suffix = _ansi_suffix()
+    r1 = concat(clone(prefix), seg)
+    r2 = concat(clone(r1), clone(suffix))
+    free_str(prefix)
+    free_str(suffix)
+    free_str(r1)
+    return r2
+
+def highlight_line(line: str) -> str:
+    n = len(line)
+    out = _hi_empty()
+    i = 0
+    while i < n:
+        c = byte(line, i)
+        if c == 35:  # '#' 注释：整行剩余灰色
+            seg = _hi_slice(clone(line), i, n)
+            colored = _ansi("90", seg)
+            tmp = concat(clone(out), clone(colored))
+            free_str(out)
+            free_str(colored)
+            out = tmp
+            i = n
+        else:
+            if c == 34:  # '"' 字符串
+                e = i + 1
+                while e < n and byte(line, e) != 34:
+                    e += 1
+                if e < n:
+                    e += 1
+                seg = _hi_slice(clone(line), i, e)
+                colored = _ansi("33", seg)
+                tmp = concat(clone(out), clone(colored))
+                free_str(out)
+                free_str(colored)
+                out = tmp
+                i = e
+            else:
+                if c >= 48 and c <= 57:  # 数字
+                    e = i
+                    while e < n and byte(line, e) >= 48 and byte(line, e) <= 57:
+                        e += 1
+                    seg = _hi_slice(clone(line), i, e)
+                    colored = _ansi("32", seg)
+                    tmp = concat(clone(out), clone(colored))
+                    free_str(out)
+                    free_str(colored)
+                    out = tmp
+                    i = e
+                else:
+                    if _is_ident_char(c) == true:
+                        e = i
+                        while e < n and _is_ident_char(byte(line, e)) == true:
+                            e += 1
+                        seg = _hi_slice(clone(line), i, e)
+                        colored = color_word(seg)
+                        tmp = concat(clone(out), clone(colored))
+                        free_str(out)
+                        free_str(colored)
+                        out = tmp
+                        i = e
+                    else:
+                        seg = _hi_slice(clone(line), i, i + 1)
+                        tmp = concat(clone(out), clone(seg))
+                        free_str(out)
+                        free_str(seg)
+                        out = tmp
+                        i += 1
+    return out
+
+def _hi_empty() -> str:
+    s = alloc_bytes(1)
+    byte_put(s, 0, 0)
+    return s
+
+# 高亮显示整个文件
+def show_highlighted(path: str) -> int:
+    data = read_file(clone(path))
+    size = len(data)
+    n = 0
+    if size > 0:
+        n = 1
+        k = 0
+        while k < size:
+            if byte(data, k) == 10:
+                n += 1
+            k += 1
+        if byte(data, size - 1) == 10:
+            n -= 1
+    i = 0
+    while i < n:
+        line = str_split_nth(clone(data), 10, i)
+        num = i2s(i)
+        colored = highlight_line(clone(line))
+        print(num, colored)
+        free_str(num)
+        free_str(colored)
+        free_str(line)
+        i += 1
+    free_str(data)
+    return n
+
+# 补全：列出匹配 prefix 的关键字与命令
+def complete(prefix: str) -> int:
+    words = "def return if else while for in use true false True False match case enum struct extern int str bool float print undo rename fmt help new open show line append save build run check list paths config quit hl complete errors ver stat find grep symbols replace del insert str_eq str_sub json_get toml_get url_quote hmac_sha256_hex"
+    n = len(words)
+    plen = len(prefix)
+    i = 0
+    while i < n:
+        e = i
+        while e < n and byte(words, e) != 32:
+            e += 1
+        w = _hi_slice(clone(words), i, e)
+        match = true
+        if plen > 0:
+            if e - i >= plen:
+                j = 0
+                while j < plen:
+                    if byte(w, j) != byte(prefix, j):
+                        match = false
+                    j += 1
+            else:
+                match = false
+        if match == true:
+            print("  ", w)
+        free_str(w)
+        i = e + 1
+    return 0
+
+# 错误定位：从日志提取含 "第N行" 的行并显示，提示用 line <n> 跳转
+def show_errors(logpath: str) -> int:
+    if file_exists(clone(logpath)) == false:
+        print("[errors] 无日志，请先 check 或 build")
+        return 0
+    data = read_file(clone(logpath))
+    n = len(data)
+    i = 0
+    found = 0
+    while i <= n:
+        e = i
+        while e < n and byte(data, e) != 10:
+            e += 1
+        line = _hi_slice(clone(data), i, e)
+        if str_find(clone(line), "错误") >= 0 or str_find(clone(line), "Error") >= 0 or str_find(clone(line), "error") >= 0:
+            print("[errors]", line)
+            found += 1
+        free_str(line)
+        i = e + 1
+    if found == 0:
+        print("[errors] 未发现错误（或日志为空）")
+    else:
+        print("[errors] 用 line <行号> <缩进> <文本> 跳转编辑")
+    free_str(data)
+    return found
+
+
+# ---------- v1.3 增强：编辑 / 查找 / 符号 / 统计 ----------
+
+# 按行切分写出：删除第 index 行（0-based；越界不删除）
+def delete_line(path: str, index: int) -> int:
+    data = read_file(clone(path))
+    size = len(data)
+    n = 0
+    if size > 0:
+        n = 1
+        k = 0
+        while k < size:
+            if byte(data, k) == 10:
+                n += 1
+            k += 1
+        if byte(data, size - 1) == 10:
+            n -= 1
+    out = _hi_empty()
+    i = 0
+    kept = 0
+    while i < n:
+        if i != index:
+            line = str_split_nth(clone(data), 10, i)
+            if kept > 0:
+                t0 = concat(clone(out), "\n")
+                free_str(out)
+                out = t0
+            t1 = concat(clone(out), clone(line))
+            free_str(out)
+            out = t1
+            free_str(line)
+            kept += 1
+        i += 1
+    free_str(data)
+    if kept > 0:
+        t2 = concat(clone(out), "\n")
+        free_str(out)
+        out = t2
+    w = write_file(clone(path), clone(out))
+    free_str(out)
+    return w
+
+# 在第 index 行之前插入一行（index >= 行数则追加到末尾）
+def insert_line(path: str, index: int, newline: str) -> int:
+    data = read_file(clone(path))
+    size = len(data)
+    n = 0
+    if size > 0:
+        n = 1
+        k = 0
+        while k < size:
+            if byte(data, k) == 10:
+                n += 1
+            k += 1
+        if byte(data, size - 1) == 10:
+            n -= 1
+    if index > n:
+        index = n
+    out = _hi_empty()
+    emitted = 0
+    i = 0
+    while i <= n:
+        if i == index:
+            if emitted > 0:
+                t0 = concat(clone(out), "\n")
+                free_str(out)
+                out = t0
+            t1 = concat(clone(out), clone(newline))
+            free_str(out)
+            out = t1
+            emitted += 1
+        if i < n:
+            line = str_split_nth(clone(data), 10, i)
+            if emitted > 0:
+                t2 = concat(clone(out), "\n")
+                free_str(out)
+                out = t2
+            t3 = concat(clone(out), clone(line))
+            free_str(out)
+            out = t3
+            free_str(line)
+            emitted += 1
+        i += 1
+    free_str(data)
+    if emitted > 0:
+        t4 = concat(clone(out), "\n")
+        free_str(out)
+        out = t4
+    w = write_file(clone(path), clone(out))
+    free_str(out)
+    return w
+
+# 当前文件查找：打印匹配行号与内容，返回匹配数
+def find_in_file(path: str, needle: str) -> int:
+    if file_exists(clone(path)) == false:
+        print("[find] 文件不存在:", path)
+        return 0
+    data = read_file(clone(path))
+    size = len(data)
+    n = 0
+    if size > 0:
+        n = 1
+        k = 0
+        while k < size:
+            if byte(data, k) == 10:
+                n += 1
+            k += 1
+        if byte(data, size - 1) == 10:
+            n -= 1
+    hits = 0
+    i = 0
+    while i < n:
+        line = str_split_nth(clone(data), 10, i)
+        if str_find(clone(line), clone(needle)) >= 0:
+            print(i, ":", line)
+            hits += 1
+        free_str(line)
+        i += 1
+    free_str(data)
+    if hits == 0:
+        print("[find] 无匹配:", needle)
+    else:
+        print("[find] 共", hits, "行匹配")
+    return hits
+
+# 工作区检索：递归遍历当前目录所有 .hi 并查找关键字（纯 Hi 实现，不依赖 grep）
+def grep_workspace(pattern: str) -> int:
+    files = hip_walk_files(".")
+    n = count_lines(clone(files))
+    out = ""
+    total = 0
+    i = 0
+    while i < n:
+        rel = str_split_nth(clone(files), 10, i)
+        rl = len(rel)
+        if rl >= 3:
+            if byte(rel, rl - 3) == 46 and byte(rel, rl - 2) == 104 and byte(rel, rl - 1) == 105:
+                data = read_file(clone(rel))
+                ln = count_lines(clone(data))
+                k = 0
+                while k < ln:
+                    line = str_split_nth(clone(data), 10, k)
+                    if str_find(clone(line), clone(pattern)) >= 0:
+                        a = concat("./", clone(rel))
+                        b = concat(a, ":")
+                        num = i2s(k + 1)
+                        c = concat(b, clone(num))
+                        d = concat(c, ":")
+                        e = concat(d, clone(line))
+                        f = concat(e, "\n")
+                        out = concat(out, f)
+                        total += 1
+                    free_str(line)
+                    k += 1
+                free_str(data)
+        free_str(rel)
+        i += 1
+    lp = _log_path("hiide_grep_v1.3.log")
+    write_file(clone(lp), clone(out))
+    free_str(files)
+    if total == 0:
+        print("[grep] 无匹配:", pattern)
+        if len(out) > 0:
+            free_str(out)
+        return 0
+    print(out)
+    free_str(out)
+    return 1
+
+# 列出源码符号（def / struct / enum / extern）及行号
+def list_symbols(path: str) -> int:
+    if file_exists(clone(path)) == false:
+        print("[symbols] 文件不存在:", path)
+        return 0
+    data = read_file(clone(path))
+    size = len(data)
+    n = 0
+    if size > 0:
+        n = 1
+        k = 0
+        while k < size:
+            if byte(data, k) == 10:
+                n += 1
+            k += 1
+        if byte(data, size - 1) == 10:
+            n -= 1
+    cnt = 0
+    i = 0
+    while i < n:
+        line = str_split_nth(clone(data), 10, i)
+        # 跳过前导空格，只列顶层定义
+        sp = 0
+        while sp < len(line) and byte(line, sp) == 32:
+            sp += 1
+        if sp == 0:
+            if str_starts_with(clone(line), "def ") == true:
+                e = 4
+                while e < len(line) and byte(line, e) != 40 and byte(line, e) != 32:
+                    e += 1
+                nm = _hi_slice(clone(line), 4, e)
+                print(i, ": def", nm)
+                free_str(nm)
+                cnt += 1
+            else:
+                if str_starts_with(clone(line), "async def ") == true:
+                    e = 10
+                    while e < len(line) and byte(line, e) != 40 and byte(line, e) != 32:
+                        e += 1
+                    nm = _hi_slice(clone(line), 10, e)
+                    print(i, ": def", nm)
+                    free_str(nm)
+                    cnt += 1
+                else:
+                    if str_starts_with(clone(line), "struct ") == true:
+                        rest = _hi_slice(clone(line), 7, len(line))
+                        print(i, ": struct", _hi_trim_end_colon(clone(rest)))
+                        free_str(rest)
+                        cnt += 1
+                    else:
+                        if str_starts_with(clone(line), "enum ") == true:
+                            rest = _hi_slice(clone(line), 5, len(line))
+                            print(i, ": enum", _hi_trim_end_colon(clone(rest)))
+                            free_str(rest)
+                            cnt += 1
+                        else:
+                            if str_starts_with(clone(line), "extern ") == true:
+                                print(i, ":", line)
+                                cnt += 1
+        free_str(line)
+        i += 1
+    free_str(data)
+    if cnt == 0:
+        print("[symbols] 未发现顶层定义")
+    else:
+        print("[symbols] 共", cnt, "个符号")
+    return cnt
+
+def _hi_trim_end_colon(s: str) -> str:
+    e = len(s)
+    while e > 0 and (byte(s, e - 1) == 32 or byte(s, e - 1) == 58):
+        e -= 1
+    return _hi_slice(clone(s), 0, e)
+
+# 文件统计：字节/行/空行/函数/结构体/注释行
+def stat_file(path: str) -> int:
+    if file_exists(clone(path)) == false:
+        print("[stat] 文件不存在:", path)
+        return 0
+    data = read_file(clone(path))
+    size = len(data)
+    n = 0
+    if size > 0:
+        n = 1
+        k = 0
+        while k < size:
+            if byte(data, k) == 10:
+                n += 1
+            k += 1
+        if byte(data, size - 1) == 10:
+            n -= 1
+    blanks = 0
+    comments = 0
+    defs = 0
+    i = 0
+    while i < n:
+        line = str_split_nth(clone(data), 10, i)
+        ln = len(line)
+        t = 0
+        while t < ln and byte(line, t) == 32:
+            t += 1
+        if t >= ln:
+            blanks += 1
+        else:
+            if byte(line, t) == 35:
+                comments += 1
+            else:
+                if str_starts_with(clone(line), "def ") == true or str_starts_with(clone(line), "async def ") == true:
+                    defs += 1
+        free_str(line)
+        i += 1
+    print("文件:", path)
+    print("  字节 =", size, "| 行数 =", n, "| 空行 =", blanks, "| 注释行 =", comments, "| 函数 =", defs)
+    free_str(data)
+    return n
+
+# ---------- 1.5.0 新增：撤销栈 / 整词重命名 / 格式化 ----------
+
+# 取命令词之后的原始剩余文本（保留前导空格缩进；跳过命令词本身与至多 1 个分隔空格）
+def tail_after_cmd(s: str) -> str:
+    n = len(s)
+    i = 0
+    while i < n and byte(s, i) != 32:
+        i += 1
+    if i < n and byte(s, i) == 32:
+        i += 1
+    return str_sub(s, i, n - i)
+
+
+def _u_path_hash(p: str) -> str:
+    n = len(p)
+    h = 2166136261
+    i = 0
+    while i < n:
+        h = ((h ^ byte(p, i)) * 16777619) & 2147483647
+        i += 1
+    return i2s(h)
+
+def _u_idx_file(path: str) -> str:
+    h = _u_path_hash(path)
+    nm = concat("hiide_undo_idx_", h)
+    r = hip_temp_path(nm)
+    free_str(h)
+    free_str(nm)
+    return r
+
+def _u_snap_file(path: str, slot: int) -> str:
+    h = _u_path_hash(path)
+    ss = i2s(slot)
+    a1 = concat("hiide_undo_", h)
+    a2 = concat(a1, "_")
+    a3 = concat(a2, ss)
+    a4 = concat(a3, ".snap")
+    r = hip_temp_path(a4)
+    free_str(h)
+    free_str(ss)
+    free_str(a1)
+    free_str(a2)
+    free_str(a3)
+    free_str(a4)
+    return r
+
+def _u_read_top(path: str) -> int:
+    ip = _u_idx_file(path)
+    top = 0
+    if hip_is_file(clone(ip)) == 1:
+        s = read_file(clone(ip))
+        top = s2i(s)
+        free_str(s)
+    free_str(ip)
+    if top < 0:
+        top = 0
+    return top
+
+def _u_write_top(path: str, top: int) -> int:
+    ip = _u_idx_file(path)
+    ns = i2s(top)
+    w = write_file(clone(ip), ns)
+    free_str(ns)
+    free_str(ip)
+    return w
+
+# 压入当前文件内容快照（50 槽环形栈，最多回溯 50 步）
+def undo_push(path: str) -> int:
+    if hip_is_file(clone(path)) != 1:
+        return 0
+    top = _u_read_top(path)
+    slot = top % 50
+    sp = _u_snap_file(path, slot)
+    body = read_file(clone(path))
+    w = write_file(clone(sp), clone(body))
+    free_str(body)
+    free_str(sp)
+    r = _u_write_top(path, top + 1)
+    return w + r
+
+def undo_reset(path: str) -> int:
+    return _u_write_top(path, 0)
+
+def do_undo(path: str) -> int:
+    top = _u_read_top(path)
+    if top <= 0:
+        print("没有可撤销的操作")
+        return 0
+    slot = (top - 1) % 50
+    sp = _u_snap_file(path, slot)
+    if hip_is_file(clone(sp)) != 1:
+        print("撤销快照文件不存在，无法恢复")
+        free_str(sp)
+        return 0
+    body = read_file(clone(sp))
+    w = write_file(clone(path), clone(body))
+    free_str(body)
+    free_str(sp)
+    r = _u_write_top(path, top - 1)
+    print("已撤销上一次修改，剩余可撤销步数:", top - 1)
+    return w + r
+
+def _id_start(c: int) -> bool:
+    if c >= 65 and c <= 90:
+        return true
+    if c >= 97 and c <= 122:
+        return true
+    return c == 95
+
+def valid_ident(s: str) -> bool:
+    n = len(s)
+    if n == 0:
+        return false
+    if _id_start(byte(s, 0)) == false:
+        return false
+    i = 1
+    ok = true
+    while i < n and ok:
+        c = byte(s, i)
+        if _id_start(c) == false and (c < 48 or c > 57):
+            ok = false
+        i += 1
+    return ok
+
+# 一遍扫描标识符：writeMode=false 时只计数，true 时把替换结果写入 out（已预分配足够容量）
+def _rename_scan(data: str, oldw: str, neww: str, out: str, writeMode: bool) -> int:
+    n = len(data)
+    olen = len(oldw)
+    w = 0
+    count = 0
+    inStr = false
+    inCom = false
+    esc = false
+    i = 0
+    while i < n:
+        c = byte(data, i)
+        if inCom:
+            if writeMode:
+                byte_put(out, w, c)
+                w += 1
+            if c == 10:
+                inCom = false
+            i += 1
+        else:
+            if inStr:
+                if writeMode:
+                    byte_put(out, w, c)
+                    w += 1
+                if esc:
+                    esc = false
+                else:
+                    if c == 92:
+                        esc = true
+                    else:
+                        if c == 34:
+                            inStr = false
+                i += 1
+            else:
+                if c == 35:
+                    inCom = true
+                    if writeMode:
+                        byte_put(out, w, c)
+                        w += 1
+                    i += 1
+                else:
+                    if c == 34:
+                        inStr = true
+                        if writeMode:
+                            byte_put(out, w, c)
+                            w += 1
+                        i += 1
+                    else:
+                        if _id_start(c):
+                            ws = i
+                            while i < n:
+                                cc = byte(data, i)
+                                isId = false
+                                if _id_start(cc):
+                                    isId = true
+                                if cc >= 48 and cc <= 57:
+                                    isId = true
+                                if isId == false:
+                                    break
+                                i += 1
+                            wl = i - ws
+                            same = wl == olen
+                            j = 0
+                            while j < wl and same:
+                                if byte(data, ws + j) != byte(oldw, j):
+                                    same = false
+                                j += 1
+                            if same:
+                                count += 1
+                                if writeMode:
+                                    k = 0
+                                    while k < len(neww):
+                                        byte_put(out, w, byte(neww, k))
+                                        w += 1
+                                        k += 1
+                            else:
+                                if writeMode:
+                                    k = 0
+                                    while k < wl:
+                                        byte_put(out, w, byte(data, ws + k))
+                                        w += 1
+                                        k += 1
+                        else:
+                            if writeMode:
+                                byte_put(out, w, c)
+                                w += 1
+                            i += 1
+    if writeMode:
+        byte_put(out, w, 0)
+    return count
+
+def rename_word(path: str, oldw: str, neww: str) -> int:
+    if valid_ident(oldw) == false or valid_ident(neww) == false:
+        print("rename 失败：参数必须是合法标识符（字母或下划线开头）")
+        return 0
+    data = read_file(clone(path))
+    n = len(data)
+    olen = len(oldw)
+    nlen = len(neww)
+    # 第一遍只统计真实匹配的标识符数，精确计算输出缓冲
+    matches = _rename_scan(data, oldw, neww, "", false)
+    outSize = n + matches * (nlen - olen) + 1
+    out = alloc_bytes(outSize)
+    cnt = _rename_scan(data, oldw, neww, out, true)
+    if cnt > 0:
+        undo_push(path)
+        write_file(clone(path), clone(out))
+    free_str(out)
+    free_str(data)
+    print("整词重命名完成:", oldw, "->", neww, "替换处数:", cnt)
+    return 0
+
+def fmt_file(path: str) -> int:
+    data = read_file(clone(path))
+    n = len(data)
+    out = alloc_bytes(n * 4 + 16)
+    w = 0
+    i = 0
+    linesDone = 0
+    while i < n:
+        le = i
+        while le < n and byte(data, le) != 10:
+            le += 1
+        te = le
+        while te > i and (byte(data, te - 1) == 32 or byte(data, te - 1) == 9 or byte(data, te - 1) == 13):
+            te -= 1
+        # 行首缩进部分 Tab 展开为 4 空格
+        k = i
+        inLead = true
+        while k < te:
+            c = byte(data, k)
+            if inLead and c == 9:
+                byte_put(out, w, 32)
+                byte_put(out, w + 1, 32)
+                byte_put(out, w + 2, 32)
+                byte_put(out, w + 3, 32)
+                w += 4
+            else:
+                byte_put(out, w, c)
+                w += 1
+                if c != 32:
+                    inLead = false
+            k += 1
+        if le < n or te > i:
+            byte_put(out, w, 10)
+            w += 1
+        linesDone += 1
+        i = le + 1
+    byte_put(out, w, 0)
+    if linesDone > 0:
+        undo_push(path)
+        write_file(clone(path), clone(out))
+    free_str(out)
+    free_str(data)
+    print("格式化完成（行首 Tab 转 4 空格/去行尾空白），处理行数:", linesDone)
+    return 0
+
+def main():
+    hipath = "hi"
+    hicpath = "hic"
+    stdlib = "stdlib"
+    current = _log_path("hiide_untitled_v1.1.hi")
+
+    # 1) PATH 默认（hi / hic）；2) 随包编译器探测：优先 hi_v0.1.18 / hic_v0.1.18，回退通用名
+    exe0 = argv(0)
+    exedir = path_dirname(clone(exe0))
+    if str_ends_with(clone(exe0), ".exe") == true:
+        # Windows：优先同目录或 ../bin 下的 0.1.18 PE 产物
+        if _exists_exec(path_join(clone(exedir), "bin/hi.exe")):
+            hipath = path_join(clone(exedir), "bin/hi.exe")
+        if _exists_exec(path_join(clone(exedir), "bin/hic.exe")):
+            hicpath = path_join(clone(exedir), "bin/hic.exe")
+        if _exists_exec(path_join(clone(exedir), "hi_v0.1.18.exe")):
+            hipath = path_join(clone(exedir), "hi_v0.1.18.exe")
+        if _exists_exec(path_join(clone(exedir), "hic_v0.1.18.exe")):
+            hicpath = path_join(clone(exedir), "hic_v0.1.18.exe")
+        if _exists_exec(path_join(clone(exedir), "bin/hi_v0.1.18.exe")):
+            hipath = path_join(clone(exedir), "bin/hi_v0.1.18.exe")
+        if _exists_exec(path_join(clone(exedir), "bin/hic_v0.1.18.exe")):
+            hicpath = path_join(clone(exedir), "bin/hic_v0.1.18.exe")
+        if _exists_exec(path_join(path_join(clone(exedir), ".."), "bin/hi_v0.1.18.exe")):
+            hipath = path_join(path_join(clone(exedir), ".."), "bin/hi_v0.1.18.exe")
+        if _exists_exec(path_join(path_join(clone(exedir), ".."), "bin/hic_v0.1.18.exe")):
+            hicpath = path_join(path_join(clone(exedir), ".."), "bin/hic_v0.1.18.exe")
+    else:
+        # Linux / macOS：无后缀 ELF，优先 hi_v0.1.18 / hic_v0.1.18
+        if _exists_exec(path_join(clone(exedir), "hi")):
+            hipath = path_join(clone(exedir), "hi")
+        if _exists_exec(path_join(clone(exedir), "hic")):
+            hicpath = path_join(clone(exedir), "hic")
+        if _exists_exec(path_join(clone(exedir), "hi_v0.1.18")):
+            hipath = path_join(clone(exedir), "hi_v0.1.18")
+        if _exists_exec(path_join(clone(exedir), "hic_v0.1.18")):
+            hicpath = path_join(clone(exedir), "hic_v0.1.18")
+        if _exists_exec(path_join(clone(exedir), "bin/hi_v0.1.18")):
+            hipath = path_join(clone(exedir), "bin/hi_v0.1.18")
+        if _exists_exec(path_join(clone(exedir), "bin/hic_v0.1.18")):
+            hicpath = path_join(clone(exedir), "bin/hic_v0.1.18")
+        if _exists_exec(path_join(path_join(clone(exedir), ".."), "bin/hi_v0.1.18")):
+            hipath = path_join(path_join(clone(exedir), ".."), "bin/hi_v0.1.18")
+        if _exists_exec(path_join(path_join(clone(exedir), ".."), "bin/hic_v0.1.18")):
+            hicpath = path_join(path_join(clone(exedir), ".."), "bin/hic_v0.1.18")
+    if _exists_dir(path_join(clone(exedir), "stdlib")):
+        stdlib = path_join(clone(exedir), "stdlib")
+
+    # 3) 环境变量覆盖（HI / HIC / HI_STDLIB）
+    # 用 env_has 判定后重新取值，避免条件移动导致的所有权冲突
+    if env_has("HI"):
+        hipath = env_get("HI")
+    if env_has("HIC"):
+        hicpath = env_get("HIC")
+    if env_has("HI_STDLIB"):
+        stdlib = env_get("HI_STDLIB")
+
+    # 4) 命令行参数最高优先级
+    argc_n = argc()
+    if argc_n > 1:
+        hipath = argv(1)
+    if argc_n > 2:
+        hicpath = argv(2)
+    if argc_n > 3:
+        stdlib = argv(3)
+
+    print("HiIDE 1.5.0 便携版 - Hi 语言终端集成开发环境（含撤销/整词重命名/格式化/高亮/补全/符号）")
+    print("输入 help 查看命令；输入 quit 退出")
+    print("路径：hi =", hipath, "| hic =", hicpath, "| stdlib =", stdlib)
+
+    running = true
+    while running:
+        cmd = prompt()
+        n = len(cmd)
+        if n > 0:
+            op = field_at(clone(cmd), 0)
+            handled_new = false
+            if str_eq(clone(op), "undo"):
+                handled_new = true
+                do_undo(clone(current))
+                show_file(clone(current))
+            if str_eq(clone(op), "rename"):
+                handled_new = true
+                rfrom = field_at(clone(cmd), 1)
+                rto = field_at(clone(cmd), 2)
+                rename_word(clone(current), rfrom, rto)
+                free_str(rfrom)
+                free_str(rto)
+                show_file(clone(current))
+            if str_eq(clone(op), "fmt"):
+                handled_new = true
+                fmt_file(clone(current))
+                show_file(clone(current))
+            if str_eq(clone(op), "stat"):
+                handled_new = true
+                stat_file(clone(current))
+            if str_eq(clone(op), "find"):
+                handled_new = true
+                needle = tail_text(clone(cmd), 1)
+                find_in_file(clone(current), clone(needle))
+                free_str(needle)
+            if str_eq(clone(op), "grep"):
+                handled_new = true
+                pat = tail_text(clone(cmd), 1)
+                grep_workspace(clone(pat))
+                free_str(pat)
+            if str_eq(clone(op), "symbols"):
+                handled_new = true
+                list_symbols(clone(current))
+            if str_eq(clone(op), "replace"):
+                handled_new = true
+                idxs = field_at(clone(cmd), 1)
+                ridx = s2i(idxs)
+                rtext = tail_text(clone(cmd), 2)
+                undo_push(clone(current))
+                replace_line(clone(current), ridx, clone(rtext))
+                free_str(rtext)
+                show_file(clone(current))
+            if str_eq(clone(op), "del"):
+                handled_new = true
+                dids = field_at(clone(cmd), 1)
+                didx = s2i(dids)
+                undo_push(clone(current))
+                delete_line(clone(current), didx)
+                show_file(clone(current))
+            if str_eq(clone(op), "insert"):
+                handled_new = true
+                iids = field_at(clone(cmd), 1)
+                iidx = s2i(iids)
+                iinds = field_at(clone(cmd), 2)
+                iind = s2i(iinds)
+                ipref = spaces(iind)
+                iraw = tail_text(clone(cmd), 3)
+                itext = concat(clone(ipref), clone(iraw))
+                free_str(ipref)
+                free_str(iraw)
+                undo_push(clone(current))
+                insert_line(clone(current), iidx, clone(itext))
+                free_str(itext)
+                show_file(clone(current))
+            if handled_new == false:
+                if str_eq(clone(op), "help"):
+                    print("help | new <file> | open <file> | show | hl | line <n> <indent> <text> | append <text>")
+                    print("undo | rename <old> <new> | fmt | insert <n> <indent> <text> | del <n> | replace <n> <text>")
+                    print("save | build [hi|hic] | run [hi|hic] | check | errors | complete [prefix] | list | paths | config <hi> <hic> <stdlib> | ver | quit")
+                else:
+                    if str_eq(clone(op), "quit"):
+                        running = false
+                    else:
+                        if str_eq(clone(op), "new"):
+                            current = tail_text(clone(cmd), 1)
+                            write_file(clone(current), "")
+                            undo_reset(clone(current))
+                            print("已新建:", current)
+                        else:
+                            if str_eq(clone(op), "open"):
+                                current = tail_text(clone(cmd), 1)
+                                show_file(clone(current))
+                            else:
+                                if str_eq(clone(op), "show"):
+                                    show_file(clone(current))
+                                else:
+                                    if str_eq(clone(op), "line"):
+                                        ns = field_at(clone(cmd), 1)
+                                        idx = s2i(ns)
+                                        inds = field_at(clone(cmd), 2)
+                                        ind = s2i(inds)
+                                        text = tail_text(clone(cmd), 3)
+                                        prefix = spaces(ind)
+                                        text = concat(prefix, text)
+                                        free_str(prefix)
+                                        undo_push(clone(current))
+                                        replace_line(clone(current), idx, text)
+                                        show_file(clone(current))
+                                    else:
+                                        if str_eq(clone(op), "append"):
+                                            text2 = tail_after_cmd(clone(cmd))
+                                            undo_push(clone(current))
+                                            append_line(clone(current), text2)
+                                            show_file(clone(current))
+                                        else:
+                                            if str_eq(clone(op), "save"):
+                                                print("已保存到:", current)
+                                            else:
+                                                if str_eq(clone(op), "list"):
+                                                    dlist = hip_dir_list(".")
+                                                    lpl = _log_path("hiide_list_v1.1.log")
+                                                    write_file(clone(lpl), clone(dlist))
+                                                    show_log(lpl)
+                                                else:
+                                                    if str_eq(clone(op), "paths"):
+                                                        print("hi      =", hipath)
+                                                        print("hic     =", hicpath)
+                                                        print("stdlib  =", stdlib)
+                                                    else:
+                                                        if str_eq(clone(op), "config"):
+                                                            hipath = field_at(clone(cmd), 1)
+                                                            hicpath = field_at(clone(cmd), 2)
+                                                            stdlib = field_at(clone(cmd), 3)
+                                                            print("编译器路径已更新")
+                                                        else:
+                                                            if str_eq(clone(op), "check"):
+                                                                rchk = run_check(hipath, current, stdlib)
+                                                                lpc = _log_path("hiide_check_v1.0.log")
+                                                                show_log(lpc)
+                                                            else:
+                                                                if str_eq(clone(op), "build"):
+                                                                    which = field_at(clone(cmd), 1)
+                                                                    comp = clone(hipath)
+                                                                    if str_eq(which, "hic"):
+                                                                        comp = clone(hicpath)
+                                                                    outb = _log_path("hiide_out_v1.0.exe")
+                                                                    rbld = run_build(comp, current, stdlib, outb)
+                                                                    lpb = _log_path("hiide_build_v1.0.log")
+                                                                    show_log(lpb)
+                                                                else:
+                                                                    if str_eq(clone(op), "run"):
+                                                                        which2 = field_at(clone(cmd), 1)
+                                                                        comp2 = clone(hipath)
+                                                                        if str_eq(which2, "hic"):
+                                                                            comp2 = clone(hicpath)
+                                                                        outr = _log_path("hiide_out_v1.0.exe")
+                                                                        rbld2 = run_build(comp2, current, stdlib, outr)
+                                                                        lpb2 = _log_path("hiide_build_v1.0.log")
+                                                                        show_log(lpb2)
+                                                                        rrun = run_program(outr)
+                                                                        lpr = _log_path("hiide_run_v1.0.log")
+                                                                        show_log(lpr)
+                                                                    else:
+                                                                        if str_eq(clone(op), "hl"):
+                                                                            show_highlighted(clone(current))
+                                                                        else:
+                                                                            if str_eq(clone(op), "complete"):
+                                                                                pre = tail_text(clone(cmd), 1)
+                                                                                complete(clone(pre))
+                                                                                free_str(pre)
+                                                                            else:
+                                                                                if str_eq(clone(op), "errors"):
+                                                                                    show_errors(_log_path("hiide_check_v1.0.log"))
+                                                                                else:
+                                                                                    if str_eq(clone(op), "ver"):
+                                                                                        print("HiIDE 1.5.0 —— 撤销/整词重命名/格式化/高亮/补全/编辑/查找/符号（Hi 编写）")
+                                                                                    else:
+                                                                                        print("未知命令:", op)
+            free_str(op)
+        free_str(cmd)
+    print("HiIDE 已退出")

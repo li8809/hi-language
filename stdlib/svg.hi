@@ -1,0 +1,295 @@
+# Hi 标准库 —— svg：SVG 矢量文档构建（纯字符串，零依赖）
+#
+# 每个图元函数返回一段 SVG 片段字符串，用 svg_doc 包成文档，svg_save 落盘。
+# 片段可以自由 concat 组合（顺序即绘制顺序，后画的覆盖先画的）。
+#
+#     body = svg_rect(20, 20, 120, 70, "#0b6bcb")
+#     body = concat(body, svg_circle(200, 60, 36, "#f22424"))
+#     doc  = svg_doc(320, 140, body)
+#     svg_save("out.svg", doc)
+#
+# 返回串均为新分配串，调用方负责 free_str()。
+
+# XML 文本转义（& < > " '）
+def svg_escape(s: str) -> str:
+    n = len(s)
+    out = alloc_bytes(n * 6 + 1)
+    o = 0
+    i = 0
+    while i < n:
+        c = byte(s, i)
+        if c == 38:
+            byte_put(out, o, 38)
+            byte_put(out, o + 1, 97)
+            byte_put(out, o + 2, 109)
+            byte_put(out, o + 3, 112)
+            byte_put(out, o + 4, 59)
+            o += 5
+        else:
+            if c == 60:
+                byte_put(out, o, 38)
+                byte_put(out, o + 1, 108)
+                byte_put(out, o + 2, 116)
+                byte_put(out, o + 3, 59)
+                o += 4
+            else:
+                if c == 62:
+                    byte_put(out, o, 38)
+                    byte_put(out, o + 1, 103)
+                    byte_put(out, o + 2, 116)
+                    byte_put(out, o + 3, 59)
+                    o += 4
+                else:
+                    if c == 34:
+                        byte_put(out, o, 38)
+                        byte_put(out, o + 1, 113)
+                        byte_put(out, o + 2, 117)
+                        byte_put(out, o + 3, 111)
+                        byte_put(out, o + 4, 116)
+                        byte_put(out, o + 5, 59)
+                        o += 6
+                    else:
+                        if c == 39:
+                            byte_put(out, o, 38)
+                            byte_put(out, o + 1, 35)
+                            byte_put(out, o + 2, 51)
+                            byte_put(out, o + 3, 57)
+                            byte_put(out, o + 4, 59)
+                            o += 5
+                        else:
+                            byte_put(out, o, c)
+                            o += 1
+        i += 1
+    byte_put(out, o, 0)
+    return out
+
+# 包成完整文档：viewBox 与宽高一致，带浅灰背景便于观察白底图形
+def svg_doc(w: int, h: int, body: str) -> str:
+    p1 = concat("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"", i2s(w))
+    p2 = concat(p1, "\" height=\"")
+    free_str(p1)
+    p3 = concat(p2, i2s(h))
+    free_str(p2)
+    p4 = concat(p3, "\" viewBox=\"0 0 ")
+    free_str(p3)
+    p5 = concat(p4, i2s(w))
+    free_str(p4)
+    p6 = concat(p5, " ")
+    free_str(p5)
+    p7 = concat(p6, i2s(h))
+    free_str(p6)
+    p8 = concat(p7, "\">\n")
+    free_str(p7)
+    p9 = concat(p8, body)
+    free_str(p8)
+    return concat(p9, "\n</svg>\n")
+
+# 矩形（可带描边；stroke 传 "" 表示无描边）
+def svg_rect(x: int, y: int, w: int, h: int, fill: str) -> str:
+    return _svg_rect_stroke(x, y, w, h, fill, "", 0)
+
+def svg_rect_stroke(x: int, y: int, w: int, h: int, fill: str, stroke: str, sw: int) -> str:
+    return _svg_rect_stroke(x, y, w, h, fill, stroke, sw)
+
+def _svg_rect_stroke(x: int, y: int, w: int, h: int, fill: str, stroke: str, sw: int) -> str:
+    p1 = concat("<rect x=\"", i2s(x))
+    p2 = concat(p1, "\" y=\"")
+    free_str(p1)
+    p3 = concat(p2, i2s(y))
+    free_str(p2)
+    p4 = concat(p3, "\" width=\"")
+    free_str(p3)
+    p5 = concat(p4, i2s(w))
+    free_str(p4)
+    p6 = concat(p5, "\" height=\"")
+    free_str(p5)
+    p7 = concat(p6, i2s(h))
+    free_str(p6)
+    if len(stroke) == 0:
+        p8 = concat(p7, "\" fill=\"")
+        free_str(p7)
+        p9 = concat(p8, fill)
+        free_str(p8)
+        return concat(p9, "\"/>")
+    p8 = concat(p7, "\" fill=\"")
+    free_str(p7)
+    p9 = concat(p8, fill)
+    free_str(p8)
+    p10 = concat(p9, "\" stroke=\"")
+    free_str(p9)
+    p11 = concat(p10, stroke)
+    free_str(p10)
+    p12 = concat(p11, "\" stroke-width=\"")
+    free_str(p11)
+    p13 = concat(p12, i2s(sw))
+    free_str(p12)
+    return concat(p13, "\"/>")
+
+# 圆
+def svg_circle(cx: int, cy: int, r: int, fill: str) -> str:
+    p1 = concat("<circle cx=\"", i2s(cx))
+    p2 = concat(p1, "\" cy=\"")
+    free_str(p1)
+    p3 = concat(p2, i2s(cy))
+    free_str(p2)
+    p4 = concat(p3, "\" r=\"")
+    free_str(p3)
+    p5 = concat(p4, i2s(r))
+    free_str(p4)
+    p6 = concat(p5, "\" fill=\"")
+    free_str(p5)
+    p7 = concat(p6, fill)
+    free_str(p6)
+    return concat(p7, "\"/>")
+
+# 圆环（描边圆，内部透明）
+def svg_ring(cx: int, cy: int, r: int, stroke: str, sw: int) -> str:
+    p1 = concat("<circle cx=\"", i2s(cx))
+    p2 = concat(p1, "\" cy=\"")
+    free_str(p1)
+    p3 = concat(p2, i2s(cy))
+    free_str(p2)
+    p4 = concat(p3, "\" r=\"")
+    free_str(p3)
+    p5 = concat(p4, i2s(r))
+    free_str(p4)
+    p6 = concat(p5, "\" fill=\"none\" stroke=\"")
+    free_str(p5)
+    p7 = concat(p6, stroke)
+    free_str(p6)
+    p8 = concat(p7, "\" stroke-width=\"")
+    free_str(p7)
+    p9 = concat(p8, i2s(sw))
+    free_str(p8)
+    return concat(p9, "\"/>")
+
+# 直线
+def svg_line(x1: int, y1: int, x2: int, y2: int, stroke: str, sw: int) -> str:
+    p1 = concat("<line x1=\"", i2s(x1))
+    p2 = concat(p1, "\" y1=\"")
+    free_str(p1)
+    p3 = concat(p2, i2s(y1))
+    free_str(p2)
+    p4 = concat(p3, "\" x2=\"")
+    free_str(p3)
+    p5 = concat(p4, i2s(x2))
+    free_str(p4)
+    p6 = concat(p5, "\" y2=\"")
+    free_str(p5)
+    p7 = concat(p6, i2s(y2))
+    free_str(p6)
+    p8 = concat(p7, "\" stroke=\"")
+    free_str(p7)
+    p9 = concat(p8, stroke)
+    free_str(p8)
+    p10 = concat(p9, "\" stroke-width=\"")
+    free_str(p9)
+    p11 = concat(p10, i2s(sw))
+    free_str(p10)
+    return concat(p11, "\"/>")
+
+# 文本
+def svg_text(x: int, y: int, size: int, text: str, fill: str) -> str:
+    p1 = concat("<text x=\"", i2s(x))
+    p2 = concat(p1, "\" y=\"")
+    free_str(p1)
+    p3 = concat(p2, i2s(y))
+    free_str(p2)
+    p4 = concat(p3, "\" font-size=\"")
+    free_str(p3)
+    p5 = concat(p4, i2s(size))
+    free_str(p4)
+    p6 = concat(p5, "\" font-family=\"system-ui,-apple-system,Segoe UI,sans-serif\" fill=\"")
+    free_str(p5)
+    p7 = concat(p6, fill)
+    free_str(p6)
+    p8 = concat(p7, "\">")
+    free_str(p7)
+    esc = svg_escape(text)
+    p9 = concat(p8, esc)
+    free_str(p8)
+    free_str(esc)
+    return concat(p9, "</text>")
+
+# 路径（d 为 SVG path 指令串，如 "M10 10 L80 80 L10 80 Z"）
+def svg_path(d: str, stroke: str, sw: int) -> str:
+    p1 = concat("<path d=\"", d)
+    p2 = concat(p1, "\" fill=\"none\" stroke=\"")
+    free_str(p1)
+    p3 = concat(p2, stroke)
+    free_str(p2)
+    p4 = concat(p3, "\" stroke-width=\"")
+    free_str(p3)
+    p5 = concat(p4, i2s(sw))
+    free_str(p4)
+    return concat(p5, "\"/>")
+
+# 折线（points 形如 "10,10 40,80 90,30"）
+def svg_polyline(points: str, stroke: str, sw: int) -> str:
+    p1 = concat("<polyline points=\"", points)
+    p2 = concat(p1, "\" fill=\"none\" stroke=\"")
+    free_str(p1)
+    p3 = concat(p2, stroke)
+    free_str(p2)
+    p4 = concat(p3, "\" stroke-width=\"")
+    free_str(p3)
+    p5 = concat(p4, i2s(sw))
+    free_str(p4)
+    return concat(p5, "\"/>")
+
+# 多边形（填充）
+def svg_polygon(points: str, fill: str) -> str:
+    p1 = concat("<polygon points=\"", points)
+    p2 = concat(p1, "\" fill=\"")
+    free_str(p1)
+    p3 = concat(p2, fill)
+    free_str(p2)
+    return concat(p3, "\"/>")
+
+# 分组（transform 如 "translate(10,10) rotate(30)"）
+def svg_group(body: str, transform: str) -> str:
+    p1 = concat("<g transform=\"", transform)
+    p2 = concat(p1, "\">\n")
+    free_str(p1)
+    p3 = concat(p2, body)
+    free_str(p2)
+    return concat(p3, "\n</g>")
+
+# 写文件，返回写入字节数
+def svg_save(path: str, content: str) -> int:
+    return write_file(path, content)
+
+# 空串（堆上分配，可安全 free_str）
+def _svg_empty() -> str:
+    b = alloc_bytes(1)
+    byte_put(b, 0, 0)
+    return b
+
+# 按数据生成柱状图（values 为整数序列，w/h 为总尺寸）
+def svg_bars(values: [int], w: int, h: int, fill: str, gap: int) -> str:
+    n = len(values)
+    if n == 0:
+        return _svg_empty()
+    mx = 1
+    i = 0
+    while i < n:
+        if values[i] > mx:
+            mx = values[i]
+        i += 1
+    bw = (w - gap * (n + 1)) / n
+    if bw < 1:
+        bw = 1
+    body = _svg_empty()
+    i = 0
+    while i < n:
+        bh = values[i] * (h - gap * 2) / mx
+        if bh < 1:
+            bh = 1
+        x = gap + i * (bw + gap)
+        y = h - gap - bh
+        seg = svg_rect(x, y, bw, bh, clone(fill))
+        nxt = concat(clone(body), seg)
+        free_str(body)
+        body = nxt
+        i += 1
+    return body

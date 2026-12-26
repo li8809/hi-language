@@ -1,0 +1,201 @@
+# Hi 标准库 —— text：文本折行、缩进与去缩进（对照 Python textwrap / strings 常用排版）
+#
+# 纯 Hi 自包含实现，按字节宽度计算（英文/ASCII 等宽场景最直观；中文一个汉字占 3 字节）。
+# 返回串均为新分配串，调用方负责 free_str()。
+
+def _tx_is_space(c: int) -> bool:
+    return c == 32 or c == 9 or c == 13
+
+# 文本自动折行：以空格/制表符为分词点贪心装行，超宽长词硬切，原换行保留为段落分隔。
+# 行与行之间用 '\n' 连接，不保留行尾空格；width < 1 时按 1 处理。
+def text_wrap(s: str, width: int) -> str:
+    n = len(s)
+    wmax = width
+    if wmax < 1:
+        wmax = 1
+    out = alloc_bytes(n * 2 + 16)
+    w = 0       # 输出写游标
+    col = 0     # 当前行已占字节数
+    lineStart = true  # 当前行是否还没有内容
+    i = 0
+    while i < n:
+        c = byte(s, i)
+        if c == 10:
+            # 段落硬换行：去掉行尾空格后输出 '\n'
+            while w > 0 and byte(out, w - 1) == 32:
+                w -= 1
+            if lineStart == false:
+                byte_put(out, w, 10)
+                w += 1
+            col = 0
+            lineStart = true
+            i += 1
+        else:
+            if _tx_is_space(c):
+                i += 1
+            else:
+                # 取一个词 [ws, we)
+                ws = i
+                while i < n and _tx_is_space(byte(s, i)) == false and byte(s, i) != 10:
+                    i += 1
+                wl = i - ws
+                # 长词硬切分块处理
+                off = 0
+                while off < wl:
+                    rem = wl - off
+                    chunk = rem
+                    if chunk > wmax:
+                        chunk = wmax
+                    # 词非首块（硬切剩余）或正常词：决定是否换行
+                    if col > 0:
+                        if col + chunk + 1 > wmax:
+                            byte_put(out, w, 10)
+                            w += 1
+                            col = 0
+                            lineStart = true
+                        else:
+                            byte_put(out, w, 32)
+                            w += 1
+                            col += 1
+                    k = 0
+                    while k < chunk:
+                        byte_put(out, w, byte(s, ws + off + k))
+                        w += 1
+                        k += 1
+                    col += chunk
+                    off += chunk
+                    lineStart = false
+                    if chunk == wmax and off < wl:
+                        # 硬切续块直接落到新行
+                        byte_put(out, w, 10)
+                        w += 1
+                        col = 0
+    byte_put(out, w, 0)
+    return out
+
+# 折行后的行数（空串返回 0）
+def text_wrap_count(s: str, width: int) -> int:
+    if len(s) == 0:
+        return 0
+    w = text_wrap(s, width)
+    cnt = 1
+    i = 0
+    while i < len(w):
+        if byte(w, i) == 10:
+            cnt += 1
+        i += 1
+    free_str(w)
+    return cnt
+
+# 给每个非空行加上 prefix（与 Python textwrap.indent 默认谓词一致：纯空白行不加前缀）
+def text_indent(s: str, prefix: str) -> str:
+    n = len(s)
+    nl = 0
+    i = 0
+    while i < n:
+        if byte(s, i) == 10:
+            nl += 1
+        i += 1
+    plen = len(prefix)
+    out = alloc_bytes(n + (nl + 1) * plen + 1)
+    w = 0
+    atLineStart = true
+    i = 0
+    while i < n:
+        if atLineStart:
+            # 判断本行是否非纯空白
+            j = i
+            nonBlank = false
+            while j < n and byte(s, j) != 10:
+                c = byte(s, j)
+                if c != 32 and c != 9 and c != 13:
+                    nonBlank = true
+                j += 1
+            if nonBlank:
+                k = 0
+                while k < plen:
+                    byte_put(out, w, byte(prefix, k))
+                    w += 1
+                    k += 1
+            atLineStart = false
+        c = byte(s, i)
+        byte_put(out, w, c)
+        w += 1
+        if c == 10:
+            atLineStart = true
+        i += 1
+    byte_put(out, w, 0)
+    return out
+
+# 去除所有非空行共有的前导空白（空格/制表符，与 Python textwrap.dedent 语义一致）
+def text_dedent(s: str) -> str:
+    n = len(s)
+    minInd = 2147483647
+    i = 0
+    while i < n:
+        ls = i
+        le = ls
+        while le < n and byte(s, le) != 10:
+            le += 1
+        ind = 0
+        while ls + ind < le and (byte(s, ls + ind) == 32 or byte(s, ls + ind) == 9):
+            ind += 1
+        # 非空白行（ind 之后还有字符）才参与最小缩进计算
+        if ls + ind < le and ind < minInd:
+            minInd = ind
+        i = le + 1
+    if minInd == 2147483647:
+        minInd = 0
+    out = alloc_bytes(n + 1)
+    w = 0
+    i = 0
+    while i < n:
+        le = i
+        while le < n and byte(s, le) != 10:
+            le += 1
+        skip = 0
+        while skip < minInd and i + skip < le and (byte(s, i + skip) == 32 or byte(s, i + skip) == 9):
+            skip += 1
+        j = i + skip
+        while j < le:
+            byte_put(out, w, byte(s, j))
+            w += 1
+            j += 1
+        if le < n:
+            byte_put(out, w, 10)
+            w += 1
+        i = le + 1
+    byte_put(out, w, 0)
+    return out
+
+# 逐行去除首尾 ASCII 空白并丢弃空行，行间以 '\n' 连接（适合清洗配置片段/日志）
+def text_trim_lines(s: str) -> str:
+    n = len(s)
+    out = alloc_bytes(n + 1)
+    w = 0
+    wroteAny = false
+    i = 0
+    while i < n:
+        ls = i
+        le = ls
+        while le < n and byte(s, le) != 10:
+            le += 1
+        a = ls
+        b = le
+        while a < b and _tx_is_space(byte(s, a)):
+            a += 1
+        while b > a and _tx_is_space(byte(s, b - 1)):
+            b -= 1
+        if b > a:
+            if wroteAny:
+                byte_put(out, w, 10)
+                w += 1
+            k = a
+            while k < b:
+                byte_put(out, w, byte(s, k))
+                w += 1
+                k += 1
+            wroteAny = true
+        i = le + 1
+    byte_put(out, w, 0)
+    return out

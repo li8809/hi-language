@@ -1,0 +1,158 @@
+# Hi 标准库 —— utf8：UTF-8 编解码与计数（用 Hi 语言编写，自包含）
+#
+# Hi 的 str 是字节串，len() 返回字节数；本模块用于按 Unicode 码点处理文本。
+# 支持 1~4 字节序列，拒绝代理区（U+D800..U+DFFF）与超范围码点。
+# 所有返回串均为新分配串，调用方负责 free_str()。
+
+# 码点所需字节数；非法码点返回 0
+def utf8_byte_len(cp: int) -> int:
+    if cp < 0:
+        return 0
+    if cp < 128:
+        return 1
+    if cp < 2048:
+        return 2
+    if cp < 65536:
+        if cp >= 55296 and cp <= 57343:
+            return 0
+        return 3
+    if cp < 1114112:
+        return 4
+    return 0
+
+# 码点编码为 UTF-8 串，新分配；非法码点返回空串
+def utf8_encode(cp: int) -> str:
+    n = utf8_byte_len(cp)
+    if n == 0:
+        return ""
+    out = alloc_bytes(n + 1)
+    if n == 1:
+        byte_put(out, 0, cp)
+    if n == 2:
+        byte_put(out, 0, 192 | (cp >> 6))
+        byte_put(out, 1, 128 | (cp & 63))
+    if n == 3:
+        byte_put(out, 0, 224 | (cp >> 12))
+        byte_put(out, 1, 128 | ((cp >> 6) & 63))
+        byte_put(out, 2, 128 | (cp & 63))
+    if n == 4:
+        byte_put(out, 0, 240 | (cp >> 18))
+        byte_put(out, 1, 128 | ((cp >> 12) & 63))
+        byte_put(out, 2, 128 | ((cp >> 6) & 63))
+        byte_put(out, 3, 128 | (cp & 63))
+    byte_put(out, n, 0)
+    return out
+
+# 从字节下标 i 解码一个码点；非法序列返回 -1
+def utf8_decode_at(s: str, i: int) -> int:
+    n = len(s)
+    if i < 0:
+        return -1
+    if i >= n:
+        return -1
+    c = byte(s, i)
+    if c < 128:
+        return c
+    if c >= 192 and c < 224:
+        if i + 1 >= n:
+            return -1
+        c1 = byte(s, i + 1)
+        if c1 < 128 or c1 > 191:
+            return -1
+        return ((c & 31) << 6) | (c1 & 63)
+    if c >= 224 and c < 240:
+        if i + 2 >= n:
+            return -1
+        c1 = byte(s, i + 1)
+        c2 = byte(s, i + 2)
+        if c1 < 128 or c1 > 191:
+            return -1
+        if c2 < 128 or c2 > 191:
+            return -1
+        cp = ((c & 15) << 12) | ((c1 & 63) << 6) | (c2 & 63)
+        if cp < 2048:
+            return -1
+        if cp >= 55296 and cp <= 57343:
+            return -1
+        return cp
+    if c >= 240 and c < 248:
+        if i + 3 >= n:
+            return -1
+        c1 = byte(s, i + 1)
+        c2 = byte(s, i + 2)
+        c3 = byte(s, i + 3)
+        if c1 < 128 or c1 > 191:
+            return -1
+        if c2 < 128 or c2 > 191:
+            return -1
+        if c3 < 128 or c3 > 191:
+            return -1
+        cp = ((c & 7) << 18) | ((c1 & 63) << 12) | ((c2 & 63) << 6) | (c3 & 63)
+        if cp < 65536:
+            return -1
+        if cp > 1114111:
+            return -1
+        return cp
+    return -1
+
+# 下一个码点的起始字节下标；非法字节按 1 前进
+def utf8_next(s: str, i: int) -> int:
+    n = len(s)
+    if i >= n:
+        return n
+    cp = utf8_decode_at(clone(s), i)
+    if cp < 0:
+        return i + 1
+    return i + utf8_byte_len(cp)
+
+# 码点个数；非法序列按单字节计
+def utf8_len(s: str) -> int:
+    n = len(s)
+    i = 0
+    cnt = 0
+    while i < n:
+        i = utf8_next(clone(s), i)
+        cnt += 1
+    return cnt
+
+# 是否整体是合法 UTF-8
+def utf8_valid(s: str) -> bool:
+    n = len(s)
+    i = 0
+    while i < n:
+        cp = utf8_decode_at(clone(s), i)
+        if cp < 0:
+            return false
+        i += utf8_byte_len(cp)
+    return true
+
+# 截取前 k 个码点（新分配串）
+def utf8_prefix(s: str, k: int) -> str:
+    n = len(s)
+    i = 0
+    cnt = 0
+    while i < n and cnt < k:
+        i = utf8_next(clone(s), i)
+        cnt += 1
+    out = alloc_bytes(i + 1)
+    j = 0
+    while j < i:
+        byte_put(out, j, byte(s, j))
+        j += 1
+    byte_put(out, i, 0)
+    return out
+
+# 第 k 个码点（0-based）；越界返回 -1
+def utf8_at(s: str, k: int) -> int:
+    n = len(s)
+    i = 0
+    cnt = 0
+    while i < n:
+        cp = utf8_decode_at(clone(s), i)
+        if cp < 0:
+            return -1
+        if cnt == k:
+            return cp
+        cnt += 1
+        i += utf8_byte_len(cp)
+    return -1

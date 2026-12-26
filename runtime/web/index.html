@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hi Web App</title>
+  <style>
+    html, body { margin: 0; padding: 0; background: #ffffff; color: #222222; }
+    body { font-family: "Microsoft YaHei", "PingFang SC", -apple-system, sans-serif; }
+    header { padding: 14px 20px; border-bottom: 1px solid #e5e5e5; font-size: 15px; color: #444; }
+    main { padding: 20px; }
+    pre { margin: 0; padding: 16px; background: #f6f6f6; border: 1px solid #e5e5e5;
+          border-radius: 6px; font-family: Consolas, Menlo, monospace; font-size: 14px;
+          line-height: 1.5; white-space: pre-wrap; word-break: break-word; min-height: 80px; }
+    .err { color: #b00020; }
+  </style>
+</head>
+<body>
+  <header>Hi Web App · WebAssembly</header>
+  <main>
+    <pre id="out"></pre>
+  </main>
+  <script src="hi_runtime.js"></script>
+  <script>
+    var out = document.getElementById("out");
+    HiWeb.run("app.wasm", {
+      onWrite: function (s) { out.textContent += s; }
+    }).catch(function (e) {
+      out.className = "err";
+      out.textContent = "运行错误: " + (e && e.message ? e.message : String(e));
+    });
+  </script>
+</body>
+</html>

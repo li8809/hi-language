@@ -1,0 +1,120 @@
+# Hi 标准库 —— log：分级日志（0.1.13 新增）
+#
+# Hi 不支持模块级全局变量，所以日志级别放在调用方持有的「句柄」里
+# （句柄由内置 atomic_new 分配，线程间可见）：
+#
+#   lg = log_new(1)          # 1 = INFO
+#   log_info(lg, "ready")    # [INFO] ready
+#   log_set_level(lg, 0)     # 调到 DEBUG
+#   log_debug(lg, "x=1")     # [DEBUG] x=1
+#
+# 级别：0=DEBUG < 1=INFO < 2=WARN < 3=ERROR，低于当前级别不输出。
+# 输出格式固定为一行 `[LEVEL] 消息`（不带时间戳，保证两端逐字一致；
+# 需要时间戳时把 date_datetime(now_epoch()) 拼进消息）。
+# 本模块自包含，不依赖其他标准库模块。
+
+# 字符串相等（本地实现，避免依赖 string 模块）
+def _log_eq(a: str, b: str) -> bool:
+    if len(a) != len(b):
+        return false
+    i = 0
+    while i < len(a):
+        if byte(a, i) != byte(b, i):
+            return false
+        i += 1
+    return true
+
+def log_level_from_str(s: str) -> int:
+    # 大小写不敏感：debug/info/warn/warning/error；无法识别返回 1（INFO）
+    n = len(s)
+    low = alloc_bytes(n + 1)
+    i = 0
+    while i < n:
+        c = byte(s, i)
+        if c >= 65 and c <= 90:
+            c = c + 32
+        byte_put(low, i, c)
+        i += 1
+    byte_put(low, n, 0)
+    lv = 1
+    if _log_eq(clone(low), "debug"):
+        lv = 0
+    if _log_eq(clone(low), "info"):
+        lv = 1
+    if _log_eq(clone(low), "warn") or _log_eq(clone(low), "warning"):
+        lv = 2
+    if _log_eq(clone(low), "error") or _log_eq(clone(low), "err"):
+        lv = 3
+    free_str(low)
+    return lv
+
+# 新建日志级别句柄（level 越界收敛到 0..3）
+def log_new(level: int) -> int:
+    v = level
+    if v < 0:
+        v = 0
+    if v > 3:
+        v = 3
+    return atomic_new(v)
+
+def log_set_level(h: int, lv: int) -> int:
+    v = lv
+    if v < 0:
+        v = 0
+    if v > 3:
+        v = 3
+    atomic_store(h, v)
+    return 0
+
+def log_get_level(h: int) -> int:
+    return atomic_load(h)
+
+# 用名字设置级别：log_init(h, "debug")
+def log_init(h: int, name: str) -> int:
+    return log_set_level(h, log_level_from_str(clone(name)))
+
+def log_level_name(lv: int) -> str:
+    if lv <= 0:
+        return "DEBUG"
+    if lv == 1:
+        return "INFO"
+    if lv == 2:
+        return "WARN"
+    return "ERROR"
+
+# 该级别是否会被输出
+def log_enabled(h: int, lv: int) -> bool:
+    return lv >= atomic_load(h)
+
+def _log_emit(h: int, lv: int, msg: str) -> int:
+    if lv >= atomic_load(h):
+        name = log_level_name(clone(lv))
+        a = concat("[", name)
+        b = concat(a, "] ")
+        free_str(a)
+        line = concat(b, clone(msg))
+        free_str(b)
+        print(line)
+        free_str(line)
+    return 0
+
+def log_debug(h: int, msg: str) -> int:
+    return _log_emit(h, 0, clone(msg))
+
+def log_info(h: int, msg: str) -> int:
+    return _log_emit(h, 1, clone(msg))
+
+def log_warn(h: int, msg: str) -> int:
+    return _log_emit(h, 2, clone(msg))
+
+def log_error(h: int, msg: str) -> int:
+    return _log_emit(h, 3, clone(msg))
+
+# 带"键=值"的日志行：log_kv(h, 1, "port", "8080") -> `[INFO] port=8080`
+def log_kv(h: int, lv: int, key: str, val: str) -> int:
+    a = concat(clone(key), "=")
+    line = concat(a, clone(val))
+    free_str(a)
+    r = _log_emit(h, lv, clone(line))
+    free_str(line)
+    return r

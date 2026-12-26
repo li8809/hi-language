@@ -1,0 +1,339 @@
+# semver.hi —— 语义版本解析与约束求解（P3b，纯 Hi 编写）
+# 版本格式 major.minor.patch；缺失段按 0 处理。
+# 约束语法（逗号分隔AND）：
+#   空 / "*" / "latest"     任意版本
+#   1.2.3   / =1.2.3        精确相等
+#   >=1.2.3  >1.2.3         大于等于 / 大于
+#   <=1.2.3  <1.2.3         小于等于 / 小于
+#   ^1.2.3                  >=1.2.3 且 <2.0.0（0.x 特殊：^0.2.3 -> <0.3.0）
+#   ~1.2.3                  >=1.2.3 且 <1.3.0
+# 遵守 hic 后端稳定模式：每函数单一末尾 return，无 elif，用 byte 不用 char，
+# 不 free 参数/字面量，块内变量先定义后赋值。str 为 move 类型，重复引用用 clone()。
+# 重要：本模块刻意不 use "string"，所需字符串工具全部私有内联实现。
+#       原因：hic 后端不支持"模块use string + 主程序use模块"的嵌套 use 链（段错误）。
+
+# 子串 [start,end)，返回新分配串（调用方 free）。
+def _ver_sub(s: str, start: int, end: int) -> str:
+    cnt = end - start
+    if cnt < 0:
+        cnt = 0
+    out = alloc_bytes(cnt + 1)
+    j = 0
+    while j < cnt:
+        byte_put(out, j, byte(s, start + j))
+        j += 1
+    byte_put(out, cnt, 0)
+    return out
+
+# 按单字节 sep 取第 nth 段（内联版 str_split_nth）。
+def _ver_split(s: str, sep: int, nth: int) -> str:
+    n = len(s)
+    seg = 0
+    start = 0
+    i = 0
+    while i <= n:
+        domore = i < n
+        issep = false
+        if domore:
+            if byte(s, i) == sep:
+                issep = true
+        if (domore == false) or (issep == true):
+            if seg == nth:
+                return _ver_sub(clone(s), start, i)
+            seg += 1
+            start = i + 1
+        i += 1
+    return _ver_sub(s, n, n)
+
+# 去首尾 ASCII 空白（内联版 str_trim）。
+def _ver_trim(s: str) -> str:
+    n = len(s)
+    st = 0
+    en = n
+    while st < n:
+        c = byte(s, st)
+        if c == 32 or c == 9 or c == 10 or c == 13:
+            st += 1
+        else:
+            break
+    while en > st:
+        c = byte(s, en - 1)
+        if c == 32 or c == 9 or c == 10 or c == 13:
+            en -= 1
+        else:
+            break
+    return _ver_sub(s, st, en)
+
+# 两串相等（内联版 str_eq）。
+def _ver_eq(a: str, b: str) -> bool:
+    la = len(a)
+    lb = len(b)
+    if la != lb:
+        return false
+    i = 0
+    while i < la:
+        if byte(a, i) != byte(b, i):
+            return false
+        i += 1
+    return true
+
+# 新空串。
+def _ver_empty() -> str:
+    s = alloc_bytes(1)
+    byte_put(s, 0, 0)
+    return s
+
+# 取版本第 idx 段整数（0=major,1=minor,2=patch）。不消费 s。
+def ver_seg(s: str, idx: int) -> int:
+    part = _ver_split(s, 46, idx)
+    v = s2i(part)
+    free_str(part)
+    return v
+
+# 三段数值比较：a>b -> 1，相等 -> 0，a<b -> -1。
+def _ver_cmp3(am: int, an: int, ap: int, bm: int, bn: int, bp: int) -> int:
+    r = 0
+    if am > bm:
+        r = 1
+    else:
+        if am < bm:
+            r = -1
+        else:
+            if an > bn:
+                r = 1
+            else:
+                if an < bn:
+                    r = -1
+                else:
+                    if ap > bp:
+                        r = 1
+                    else:
+                        if ap < bp:
+                            r = -1
+    return r
+
+# 比较两个版本串。不消费参数。
+def ver_cmp(a: str, b: str) -> int:
+    am = ver_seg(clone(a), 0)
+    an = ver_seg(clone(a), 1)
+    ap = ver_seg(clone(a), 2)
+    bm = ver_seg(clone(b), 0)
+    bn = ver_seg(clone(b), 1)
+    bp = ver_seg(clone(b), 2)
+    return _ver_cmp3(am, an, ap, bm, bn, bp)
+
+# 是否为通配约束。
+def _ver_is_any(t: str) -> bool:
+    res = false
+    if _ver_eq(clone(t), "*") == true:
+        res = true
+    else:
+        if _ver_eq(clone(t), "latest") == true:
+            res = true
+    return res
+
+# 比较运算：op 0=eq 1=ge 2=gt 3=le 4=lt；从 t 的 k 位置取版本。
+def _ver_op(ver: str, t: str, k: int, op: int) -> bool:
+    tn = len(t)
+    raw = _ver_sub(t, k, tn)
+    vv = _ver_trim(clone(raw))
+    free_str(raw)
+    M = ver_seg(clone(vv), 0)
+    m = ver_seg(clone(vv), 1)
+    p = ver_seg(clone(vv), 2)
+    am = ver_seg(clone(ver), 0)
+    an = ver_seg(clone(ver), 1)
+    ap = ver_seg(clone(ver), 2)
+    c = _ver_cmp3(am, an, ap, M, m, p)
+    free_str(vv)
+    res = false
+    if op == 0:
+        if c == 0:
+            res = true
+    else:
+        if op == 1:
+            if c >= 0:
+                res = true
+        else:
+            if op == 2:
+                if c > 0:
+                    res = true
+            else:
+                if op == 3:
+                    if c <= 0:
+                        res = true
+                else:
+                    if c < 0:
+                        res = true
+    return res
+
+# caret 约束：^M.m.p。
+def _ver_caret(ver: str, t: str, k: int) -> bool:
+    tn = len(t)
+    raw = _ver_sub(t, k, tn)
+    vv = _ver_trim(clone(raw))
+    free_str(raw)
+    M = ver_seg(clone(vv), 0)
+    m = ver_seg(clone(vv), 1)
+    p = ver_seg(clone(vv), 2)
+    am = ver_seg(clone(ver), 0)
+    an = ver_seg(clone(ver), 1)
+    ap = ver_seg(clone(ver), 2)
+    ge = _ver_cmp3(am, an, ap, M, m, p)
+    lt = 0
+    if M > 0:
+        lt = _ver_cmp3(am, an, ap, M + 1, 0, 0)
+    else:
+        if m > 0:
+            lt = _ver_cmp3(am, an, ap, 0, m + 1, 0)
+        else:
+            lt = _ver_cmp3(am, an, ap, 0, 0, p + 1)
+    free_str(vv)
+    res = false
+    if ge >= 0:
+        if lt < 0:
+            res = true
+    return res
+
+# tilde 约束：~M.m.p -> >=M.m.p 且 <M.(m+1).0。
+def _ver_tilde(ver: str, t: str, k: int) -> bool:
+    tn = len(t)
+    raw = _ver_sub(t, k, tn)
+    vv = _ver_trim(clone(raw))
+    free_str(raw)
+    M = ver_seg(clone(vv), 0)
+    m = ver_seg(clone(vv), 1)
+    p = ver_seg(clone(vv), 2)
+    am = ver_seg(clone(ver), 0)
+    an = ver_seg(clone(ver), 1)
+    ap = ver_seg(clone(ver), 2)
+    ge = _ver_cmp3(am, an, ap, M, m, p)
+    lt = _ver_cmp3(am, an, ap, M, m + 1, 0)
+    free_str(vv)
+    res = false
+    if ge >= 0:
+        if lt < 0:
+            res = true
+    return res
+
+# 单个约束子句判断。消费 sub，不消费 ver。
+def ver_one(ver: str, sub: str) -> bool:
+    t = _ver_trim(sub)
+    n = len(t)
+    res = true
+    if n == 0:
+        res = true
+    else:
+        if _ver_is_any(clone(t)) == true:
+            res = true
+        else:
+            c0 = byte(t, 0)
+            if c0 == 94:
+                res = _ver_caret(clone(ver), clone(t), 1)
+            else:
+                if c0 == 126:
+                    res = _ver_tilde(clone(ver), clone(t), 1)
+                else:
+                    if c0 == 62:
+                        if n > 1:
+                            if byte(t, 1) == 61:
+                                res = _ver_op(clone(ver), clone(t), 2, 1)
+                            else:
+                                res = _ver_op(clone(ver), clone(t), 1, 2)
+                        else:
+                            res = false
+                    else:
+                        if c0 == 60:
+                            if n > 1:
+                                if byte(t, 1) == 61:
+                                    res = _ver_op(clone(ver), clone(t), 2, 3)
+                                else:
+                                    res = _ver_op(clone(ver), clone(t), 1, 4)
+                            else:
+                                res = false
+                        else:
+                            if c0 == 61:
+                                res = _ver_op(clone(ver), clone(t), 1, 0)
+                            else:
+                                res = _ver_op(clone(ver), clone(t), 0, 0)
+    free_str(t)
+    return res
+
+# 完整约束（逗号分隔 AND）。
+def ver_satisfies(ver: str, c: str) -> bool:
+    n = len(c)
+    i = 0
+    st = 0
+    ok = true
+    while i <= n:
+        atend = i == n
+        comma = false
+        if atend == false:
+            if byte(c, i) == 44:
+                comma = true
+        if atend == true:
+            sub = _ver_sub(clone(c), st, i)
+            one = ver_one(clone(ver), clone(sub))
+            free_str(sub)
+            if one == false:
+                ok = false
+            st = i + 1
+        else:
+            if comma == true:
+                sub = _ver_sub(clone(c), st, i)
+                one = ver_one(clone(ver), clone(sub))
+                free_str(sub)
+                if one == false:
+                    ok = false
+                st = i + 1
+        i += 1
+    return ok
+
+# 把候选 cand 并入 best（返回新的 best）。
+# 说明：Hi 的简化所有权把函数参数一律视为借用，禁止在函数内 free_str 参数
+# （见 compiler/hi-rust/src/typeck/mod.rs 的 FREEGUARD）。故此处不释放 best/cand，
+# 由调用方持有的临时串在进程生命周期内由运行时统一回收；不 free 无正确性影响。
+def _ver_best_add(best: str, cand: str, c: str) -> str:
+    ok = ver_satisfies(clone(cand), c)
+    take = 0
+    if ok == true:
+        if len(best) == 0:
+            take = 1
+        else:
+            if ver_cmp(clone(cand), clone(best)) > 0:
+                take = 1
+    if take == 1:
+        best = clone(cand)
+    return best
+
+# 从换行分隔的版本列表中选出满足约束的最高版本。返回新串（空串=无匹配）。
+def ver_select(vlist: str, c: str) -> str:
+    n = len(vlist)
+    i = 0
+    st = 0
+    best = _ver_empty()
+    while i <= n:
+        atend = i == n
+        nl = false
+        if atend == false:
+            if byte(vlist, i) == 10:
+                nl = true
+        if atend == true:
+            cand = _ver_sub(clone(vlist), st, i)
+            cv = _ver_trim(cand)
+            if len(cv) > 0:
+                best = _ver_best_add(best, clone(cv), clone(c))
+            else:
+                free_str(cv)
+            st = i + 1
+        else:
+            if nl == true:
+                cand = _ver_sub(clone(vlist), st, i)
+                cv = _ver_trim(cand)
+                if len(cv) > 0:
+                    best = _ver_best_add(best, clone(cv), clone(c))
+                else:
+                    free_str(cv)
+                st = i + 1
+        i += 1
+    return best

@@ -1,0 +1,117 @@
+# Hi 标准库 —— difflib：基于 LCS 的序列差异（对照 Python difflib）
+#
+# 以字节为元素做最长公共子序列（LCS）动态规划，支持公共子序列长度、
+# 相似度比值与匹配块列举。纯 Hi 自包含，无外部依赖。
+
+def diff_lcs_len(a: str, b: str) -> int:
+    n = len(a)
+    m = len(b)
+    prev: [int] = list_new(m + 1)
+    cur: [int] = list_new(m + 1)
+    i = 1
+    while i <= n:
+        cur[0] = 0
+        j = 1
+        while j <= m:
+            if byte(a, i - 1) == byte(b, j - 1):
+                cur[j] = prev[j - 1] + 1
+            else:
+                x = prev[j]
+                if cur[j - 1] > x:
+                    x = cur[j - 1]
+                cur[j] = x
+            j += 1
+        j = 0
+        while j <= m:
+            prev[j] = cur[j]
+            j += 1
+        i += 1
+    return prev[m]
+
+def diff_ratio(a: str, b: str) -> float:
+    tot = len(a) + len(b)
+    if tot == 0:
+        return 1.0
+    return (2.0 * f64(diff_lcs_len(a, b))) / f64(tot)
+
+def diff_lcs(a: str, b: str) -> str:
+    n = len(a)
+    m = len(b)
+    if n * m > 200000:
+        return ""
+    w = m + 1
+    dp: [int] = list_new((n + 1) * w)
+    i = n - 1
+    while i >= 0:
+        j = m - 1
+        while j >= 0:
+            if byte(a, i) == byte(b, j):
+                dp[i * w + j] = dp[(i + 1) * w + (j + 1)] + 1
+            else:
+                x = dp[(i + 1) * w + j]
+                if dp[i * w + (j + 1)] > x:
+                    x = dp[i * w + (j + 1)]
+                dp[i * w + j] = x
+            j -= 1
+        i -= 1
+    out = alloc_bytes(dp[0] + 1)
+    o = 0
+    i = 0
+    j = 0
+    while i < n and j < m:
+        if byte(a, i) == byte(b, j):
+            byte_put(out, o, byte(a, i))
+            o += 1
+            i += 1
+            j += 1
+        else:
+            if dp[(i + 1) * w + j] >= dp[i * w + (j + 1)]:
+                i += 1
+            else:
+                j += 1
+    byte_put(out, o, 0)
+    return out
+
+# 最长公共连续子串（Ratcliff/Obershelp 贪心，与 Python SequenceMatcher 对齐）
+def _diff_longest_span(a: str, a0: int, a1: int, b: str, b0: int, b1: int) -> [int]:
+    besti = a0
+    bestj = b0
+    best = 0
+    i = a0
+    while i < a1:
+        j = b0
+        while j < b1:
+            if byte(a, i) == byte(b, j):
+                k = 0
+                while i + k < a1 and j + k < b1 and byte(a, i + k) == byte(b, j + k):
+                    k += 1
+                if k > best:
+                    best = k
+                    besti = i
+                    bestj = j
+                j += k
+            else:
+                j += 1
+        i += 1
+    res: [int] = list_new(3)
+    res[0] = besti
+    res[1] = bestj
+    res[2] = best
+    return res
+
+def _diff_blocks(a: str, a0: int, a1: int, b: str, b0: int, b1: int) -> str:
+    if a0 >= a1 or b0 >= b1:
+        return ""
+    m = _diff_longest_span(a, a0, a1, b, b0, b1)
+    if m[2] == 0:
+        return ""
+    left = _diff_blocks(a, a0, m[0], b, b0, m[1])
+    cur = concat(i2s(m[0]), concat(",", concat(i2s(m[1]), concat(",", concat(i2s(m[2]), ";")))))
+    right = _diff_blocks(a, m[0] + m[2], a1, b, m[1] + m[2], b1)
+    return concat(left, concat(cur, right))
+
+# 匹配块列表："i,j,size;..."，末尾追加哨兵 "len(a),len(b),0"
+# 与 Python difflib.SequenceMatcher(None, a, b).get_matching_blocks() 对齐。
+def diff_matching_blocks(a: str, b: str) -> str:
+    body = _diff_blocks(a, 0, len(a), b, 0, len(b))
+    return concat(body, concat(i2s(len(a)), concat(",", concat(i2s(len(b)), ",0"))))

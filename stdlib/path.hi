@@ -1,0 +1,110 @@
+# Hi 标准库 —— path：路径字符串处理（用 Hi 语言编写）
+#
+# 纯字符串操作，不依赖文件系统，跨平台（正斜杠与反斜杠均视为分隔符）。
+# 所有返回串均为新分配串，调用方负责 free_str()。
+
+# 最后一个路径分隔符的下标；未找到返回 -1
+def _last_sep(p: str) -> int:
+    n = len(p)
+    i = n - 1
+    while i >= 0:
+        c = byte(p, i)
+        if c == 47 or c == 92:
+            return i
+        i -= 1
+    return -1
+
+# 取目录部分："/a/b/c.hi" -> "/a/b"；无分隔符返回 ""
+def path_dirname(p: str) -> str:
+    i = _last_sep(clone(p))
+    if i < 0:
+        return ""
+    if i == 0:
+        return "/"
+    out = alloc_bytes(i + 1)
+    j = 0
+    while j < i:
+        byte_put(out, j, byte(p, j))
+        j += 1
+    byte_put(out, i, 0)
+    return out
+
+# 取文件名部分："/a/b/c.hi" -> "c.hi"
+def path_basename(p: str) -> str:
+    i = _last_sep(clone(p))
+    start = i + 1
+    n = len(p)
+    count = n - start
+    out = alloc_bytes(count + 1)
+    j = 0
+    while j < count:
+        byte_put(out, j, byte(p, start + j))
+        j += 1
+    byte_put(out, count, 0)
+    return out
+
+# 取扩展名（含点）："c.hi" -> ".hi"；无点返回 ""
+def path_ext(p: str) -> str:
+    base = path_basename(clone(p))
+    n = len(base)
+    i = n - 1
+    while i >= 0:
+        if byte(base, i) == 46:
+            out = alloc_bytes(n - i + 1)
+            j = 0
+            while j < n - i:
+                byte_put(out, j, byte(base, i + j))
+                j += 1
+            byte_put(out, n - i, 0)
+            free_str(base)
+            return out
+        i -= 1
+    free_str(base)
+    return ""
+
+# 取主文件名（去扩展名）："c.hi" -> "c"
+def path_stem(p: str) -> str:
+    base = path_basename(clone(p))
+    n = len(base)
+    end = n
+    i = n - 1
+    while i >= 0:
+        if byte(base, i) == 46:
+            end = i
+            i = -1
+        else:
+            i -= 1
+    out = alloc_bytes(end + 1)
+    j = 0
+    while j < end:
+        byte_put(out, j, byte(base, j))
+        j += 1
+    byte_put(out, end, 0)
+    free_str(base)
+    return out
+
+# 拼接两段路径，中间补一个 "/"（若 a 已以分隔符结尾则不补）
+def path_join(a: str, b: str) -> str:
+    n = len(a)
+    if n > 0:
+        c = byte(a, n - 1)
+        if c == 47 or c == 92:
+            return concat(a, b)
+    mid = concat(a, "/")
+    out = concat(mid, b)
+    free_str(mid)
+    return out
+
+# 是否为绝对路径（以 "/" 或 "\" 开头，或 Windows 盘符 "C:"）
+def path_is_abs(p: str) -> bool:
+    if len(p) == 0:
+        return false
+    c = byte(p, 0)
+    if c == 47 or c == 92:
+        return true
+    if len(p) >= 2:
+        if byte(p, 1) == 58:
+            d = c
+            if (d >= 65 and d <= 90) or (d >= 97 and d <= 122):
+                return true
+    return false

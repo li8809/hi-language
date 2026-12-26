@@ -1,0 +1,73 @@
+# Hi 标准库 —— hash：字符串哈希（纯 Hi 实现，双编译器一致）
+# 提供 FNV-1a 32、djb2、8 位校验和、整数对哈希。
+# 说明：Hi 的 and/or 是逻辑运算（要求 bool），位与/位或请用 & 和 |。
+#       整数字面量为 i64，本模块把 32 位哈希结果用 & 4294967295 取低 32 位（十进制常量）。
+
+def fnv1a32(s: str) -> int:
+    # FNV-1a 32 位：偏移基数 2166136261，FNV 质数 16777619
+    h = 2166136261
+    i = 0
+    n = len(s)
+    while i < n:
+        h = h ^ byte(s, i)
+        h = (h * 16777619) & 4294967295
+        i += 1
+    return h
+
+def djb2(s: str) -> int:
+    h = 5381
+    i = 0
+    n = len(s)
+    while i < n:
+        h = ((h * 32) + h) ^ byte(s, i)
+        h = h & 4294967295
+        i += 1
+    return h
+
+def checksum8(s: str) -> int:
+    # 简单 8 位累加校验和
+    sum = 0
+    i = 0
+    n = len(s)
+    while i < n:
+        sum = (sum + byte(s, i)) & 255
+        i += 1
+    return sum
+
+def hash_pair(a: int, b: int) -> int:
+    # 整数对哈希（HashMap 键常用），结果限制在非负 31 位
+    h = (a * 73856093) ^ (b * 19349663)
+    return h & 2147483647
+
+# CRC-32（IEEE 802.3，多项式 0xEDB88320），返回无符号 32 位值
+def crc32(s: str) -> int:
+    crc = 4294967295
+    i = 0
+    n = len(s)
+    while i < n:
+        crc = crc ^ byte(s, i)
+        k = 0
+        while k < 8:
+            if (crc & 1) != 0:
+                crc = (crc >> 1) ^ 3988292384
+            else:
+                crc = crc >> 1
+            k += 1
+        i += 1
+    return crc ^ 4294967295
+
+# CRC-32 的 8 位小写十六进制串
+def crc32_hex(s: str) -> str:
+    v = crc32(clone(s))
+    out = alloc_bytes(9)
+    i = 0
+    while i < 8:
+        sh = 28 - i * 4
+        nib = (v >> sh) & 15
+        if nib < 10:
+            byte_put(out, i, 48 + nib)
+        else:
+            byte_put(out, i, 87 + nib)
+        i += 1
+    byte_put(out, 8, 0)
+    return out

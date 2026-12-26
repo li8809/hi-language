@@ -1,0 +1,140 @@
+# Hi 标准库 —— io：文件读写辅助（用 Hi 语言编写）
+
+extern "hi_shim_path_exists" io_shim_exists(path: str) -> int
+
+# 读取整个文件为字符串（内置封装）
+def read_all(path: str) -> str:
+    return read_file(path)
+
+# 写入字符串到文件（覆盖），返回写入字节数
+def write_all(path: str, content: str) -> int:
+    return write_file(path, content)
+
+# 统计文件的字节数（读取后测长）
+def file_size(path: str) -> int:
+    data = read_file(path)
+    n = len(data)
+    free_str(data)
+    return n
+
+# 判断文件是否为空
+def file_empty(path: str) -> bool:
+    return file_size(path) == 0
+
+# 把整数写入文件（十进制文本），返回写入字节数
+def write_int(path: str, value: int) -> int:
+    s = i2s(value)
+    n = write_file(path, s)
+    free_str(s)
+    return n
+
+# 把整数列表逐行写入文件（每行一个十进制整数），返回写入字节数
+def write_int_lines(path: str, values: [int]) -> int:
+    n = len(values)
+    buf = alloc_bytes(1)
+    byte_put(buf, 0, 0)
+    cur = buf
+    i = 0
+    while i < n:
+        part = i2s(values[i])
+        nxt = concat(cur, part)
+        free_str(cur)
+        free_str(part)
+        cur = nxt
+        if i < n - 1:
+            nxt = concat(cur, "\n")
+            free_str(cur)
+            cur = nxt
+        i += 1
+    written = write_file(path, cur)
+    free_str(cur)
+    return written
+
+# —— v1.9.0 新增 ——
+
+# 追加字符串到文件末尾（读原内容→拼接→写回），返回写入字节数
+def append_all(path: str, content: str) -> int:
+    old = read_file(path)
+    merged = concat(old, content)
+    free_str(old)
+    n = write_file(path, merged)
+    free_str(merged)
+    return n
+
+# 判断路径是否存在（文件或目录；借运行时垫片 stat/GetFileAttributes，跨平台）
+def file_exists(path: str) -> bool:
+    if io_shim_exists(path) == 1:
+        return true
+    return false
+
+# —— v1.9.10 新增 ——
+
+# 统计文件行数（按 \n 计；末行无换行也计一行）。空文件返回 0。
+def read_lines_count(path: str) -> int:
+    data = read_file(path)
+    n = len(data)
+    lines = 0
+    i = 0
+    while i < n:
+        if byte(data, i) == 10:
+            lines += 1
+        i += 1
+    if n > 0:
+        if byte(data, n - 1) != 10:
+            lines += 1
+    free_str(data)
+    return lines
+
+# —— v1.1 交付增强新增 ——
+
+# 复制字符串中 [start, start+count) 区间，返回新分配串
+def _copy_range(s: str, start: int, count: int) -> str:
+    out = alloc_bytes(count + 1)
+    i = 0
+    while i < count:
+        byte_put(out, i, byte(s, start + i))
+        i += 1
+    byte_put(out, count, 0)
+    return out
+
+# 读取文件第 n 行（0-based，不含换行符），越界返回空串；返回新分配串需 free_str
+def read_line_nth(path: str, n: int) -> str:
+    data = read_file(path)
+    size = len(data)
+    line = 0
+    start = 0
+    sel_start = 0
+    sel_count = 0
+    found = false
+    i = 0
+    while i < size:
+        if byte(data, i) == 10:
+            if line == n:
+                found = true
+                sel_start = start
+                sel_count = i - start
+            line += 1
+            start = i + 1
+        i += 1
+    if found == false:
+        if line == n:
+            found = true
+            sel_start = start
+            sel_count = size - start
+    if found == false:
+        sel_start = 0
+        sel_count = 0
+    out = _copy_range(clone(data), sel_start, sel_count)
+    free_str(data)
+    return out
+
+# 文件是否以换行符结尾
+def file_ends_newline(path: str) -> bool:
+    data = read_file(path)
+    n = len(data)
+    result = false
+    if n > 0:
+        if byte(data, n - 1) == 10:
+            result = true
+    free_str(data)
+    return result

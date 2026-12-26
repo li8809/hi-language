@@ -1,0 +1,102 @@
+# Hi 标准库 —— heap：二叉最小堆 / 优先队列（0.1.13 新增）
+#
+# 用 [int] 列表承载完全二叉树（下标 i 的子节点为 2i+1 / 2i+2）。
+# 所有操作返回新列表（不修改入参），语义与 Rust 的 BinaryHeap（min 方向）一致：
+#   heap_push   O(log n)  入堆
+#   heap_pop    O(log n)  弹出最小值
+#   heap_peek   O(1)      查看最小值（空堆返回 0）
+#   heap_from   O(n)      由列表建堆（Floyd 建堆）
+#   heap_sort   O(n log n) 堆排序（升序）
+
+# 对 a[0..n) 中下标 i 的元素下滤（原地修改 a）。
+def _heap_down(a: [int], i: int, n: int) -> int:
+    go = true
+    while go:
+        l = 2 * i + 1
+        r = l + 1
+        sm = i
+        if l < n:
+            if a[l] < a[sm]:
+                sm = l
+        if r < n:
+            if a[r] < a[sm]:
+                sm = r
+        if sm == i:
+            go = false
+        else:
+            t = a[sm]
+            a[sm] = a[i]
+            a[i] = t
+            i = sm
+    return 0
+
+# 入堆：返回包含 v 的新堆
+def heap_push(h: [int], v: int) -> [int]:
+    n = len(h)
+    out: [int] = list_new(n + 1)
+    i = 0
+    while i < n:
+        out[i] = h[i]
+        i += 1
+    out[n] = v
+    i = n
+    go = true
+    while go and i > 0:
+        p = (i - 1) / 2
+        if out[p] > out[i]:
+            t = out[p]
+            out[p] = out[i]
+            out[i] = t
+            i = p
+        else:
+            go = false
+    return out
+
+# 查看堆顶最小值（空堆返回 0）
+def heap_peek(h: [int]) -> int:
+    if len(h) == 0:
+        return 0
+    return h[0]
+
+# 弹出堆顶：返回去掉最小值后的新堆
+def heap_pop(h: [int]) -> [int]:
+    n = len(h)
+    if n == 0:
+        e: [int] = list_new(0)
+        return e
+    out: [int] = list_new(n - 1)
+    if n == 1:
+        return out
+    out[0] = h[n - 1]
+    i = 1
+    while i < n - 1:
+        out[i] = h[i]
+        i += 1
+    _heap_down(out, 0, n - 1)
+    return out
+
+# 由列表建堆（不修改入参），返回新堆
+def heap_from(xs: [int]) -> [int]:
+    n = len(xs)
+    out: [int] = list_new(n)
+    i = 0
+    while i < n:
+        out[i] = xs[i]
+        i += 1
+    k = n / 2 - 1
+    while k >= 0:
+        _heap_down(out, k, n)
+        k -= 1
+    return out
+
+# 堆排序（升序），返回新列表
+def heap_sort(xs: [int]) -> [int]:
+    n = len(xs)
+    h = heap_from(clone(xs))
+    out: [int] = list_new(n)
+    i = 0
+    while i < n:
+        out[i] = h[0]
+        h = heap_pop(h)
+        i += 1
+    return out

@@ -1,0 +1,135 @@
+# Hi 标准库 —— calendar：公历日期与月历（对照 Python calendar）
+#
+# 星期编号 0=周一 … 6=周日（与 Python date.weekday() 一致）。
+# 纯 Hi 自包含，无外部依赖。
+
+def cal_is_leap(y: int) -> bool:
+    if y % 400 == 0:
+        return true
+    if y % 100 == 0:
+        return false
+    return y % 4 == 0
+
+def cal_days_in_month(y: int, m: int) -> int:
+    if m == 2:
+        if cal_is_leap(y):
+            return 29
+        return 28
+    if m == 4:
+        return 30
+    if m == 6:
+        return 30
+    if m == 9:
+        return 30
+    if m == 11:
+        return 30
+    return 31
+
+def cal_days_before_month(y: int, m: int) -> int:
+    d = 0
+    i = 1
+    while i < m:
+        d += cal_days_in_month(y, i)
+        i += 1
+    return d
+
+def cal_days_before_year(y: int) -> int:
+    y1 = y - 1
+    return y1 * 365 + y1 / 4 - y1 / 100 + y1 / 400
+
+def cal_year_days(y: int) -> int:
+    if cal_is_leap(y):
+        return 366
+    return 365
+
+def cal_weekday(y: int, m: int, d: int) -> int:
+    # 0001-01-01 为周一，故总天数 % 7 即 Python weekday()
+    days = cal_days_before_year(y) + cal_days_before_month(y, m) + (d - 1)
+    return days % 7
+
+def cal_month_day(y: int, m: int, w: int, wd: int) -> int:
+    # 第 w 周（0 起）星期 wd（0=周一）的日期；越界返回 0
+    first = cal_weekday(y, m, 1)
+    day = w * 7 + wd - first + 1
+    if day < 1 or day > cal_days_in_month(y, m):
+        return 0
+    return day
+
+def _cal_pad2(v: int) -> str:
+    s = i2s(v)
+    if len(s) < 2:
+        return concat("0", s)
+    return s
+
+def _cal_rstrip(s: str) -> str:
+    n = len(s) - 1
+    r = alloc_bytes(n + 1)
+    i = 0
+    while i < n:
+        byte_put(r, i, byte(s, i))
+        i += 1
+    byte_put(r, n, 0)
+    return r
+
+def cal_format_month(y: int, m: int) -> str:
+    names = "January February March April May June July August September October November December"
+    p = 0
+    k = 0
+    while k < m - 1:
+        while byte(names, p) != 32:
+            p += 1
+        p += 1
+        k += 1
+    e = p
+    while e < len(names) and byte(names, e) != 32:
+        e += 1
+    mname = ""
+    i = p
+    while i < e:
+        mname = concat(mname, char(byte(names, i)))
+        i += 1
+    title = concat(mname, concat(" ", i2s(y)))
+    pad = (20 - len(title)) / 2
+    if pad < 0:
+        pad = 0
+    hpad = ""
+    k = 0
+    while k < pad:
+        hpad = concat(hpad, " ")
+        k += 1
+    head = concat(concat(concat(hpad, title), "\n"), "Mo Tu We Th Fr Sa Su\n")
+    out = clone(head)
+    nd = cal_days_in_month(y, m)
+    first = cal_weekday(y, m, 1)
+    line = ""
+    col = 0
+    blank = 0
+    while blank < first:
+        line = concat(line, "   ")
+        blank += 1
+        col += 1
+    d = 1
+    while d <= nd:
+        s = i2s(d)
+        if len(s) == 1:
+            line = concat(line, concat(" ", concat(s, " ")))
+        else:
+            line = concat(line, concat(s, " "))
+        col += 1
+        if col == 7:
+            # 去掉行尾空格
+            while len(line) > 0 and byte(line, len(line) - 1) == 32:
+                line = _cal_rstrip(line)
+            out = concat(out, concat(line, "\n"))
+            line = ""
+            col = 0
+        d += 1
+    if len(line) > 0:
+        while len(line) > 0 and byte(line, len(line) - 1) == 32:
+            line = _cal_rstrip(line)
+        out = concat(out, line)
+    else:
+        if len(out) > 0:
+            if byte(out, len(out) - 1) == 10:
+                out = _cal_rstrip(out)
+    return out

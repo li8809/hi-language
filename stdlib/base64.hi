@@ -1,0 +1,100 @@
+# Hi 标准库 —— base64：RFC 4648 编解码（用 Hi 语言编写）
+#
+# 纯字节实现，无外部依赖。编码串带 '=' 填充；解码忽略空白与非法字符，
+# 遇到 '=' 结束。所有返回串均为新分配串，调用方负责 free_str()。
+
+# 6 位值（0..63）转 Base64 字符的字节值
+def _b64_char(v: int) -> int:
+    if v < 26:
+        return 65 + v
+    if v < 52:
+        return 97 + v - 26
+    if v < 62:
+        return 48 + v - 52
+    if v == 62:
+        return 43
+    return 47
+
+# Base64 字符字节值转 6 位值；非法返回 -1
+def _b64_val(c: int) -> int:
+    if c >= 65:
+        if c <= 90:
+            return c - 65
+    if c >= 97:
+        if c <= 122:
+            return c - 71
+    if c >= 48:
+        if c <= 57:
+            return c + 4
+    if c == 43:
+        return 62
+    if c == 47:
+        return 63
+    return -1
+
+# Base64 编码，返回新串（调用方 free_str）。
+def base64_encode(s: str) -> str:
+    n = len(s)
+    groups = (n + 2) / 3
+    out = alloc_bytes(groups * 4 + 1)
+    o = 0
+    i = 0
+    while i < n:
+        b0 = byte(s, i)
+        b1 = 0
+        b2 = 0
+        if i + 1 < n:
+            b1 = byte(s, i + 1)
+        if i + 2 < n:
+            b2 = byte(s, i + 2)
+        c0 = _b64_char(b0 >> 2)
+        m1 = ((b0 & 3) << 4) | (b1 >> 4)
+        c1 = _b64_char(m1)
+        byte_put(out, o, c0)
+        byte_put(out, o + 1, c1)
+        if i + 1 < n:
+            m2 = ((b1 & 15) << 2) | (b2 >> 6)
+            c2 = _b64_char(m2)
+            byte_put(out, o + 2, c2)
+        else:
+            byte_put(out, o + 2, 61)
+        if i + 2 < n:
+            m3 = b2 & 63
+            c3 = _b64_char(m3)
+            byte_put(out, o + 3, c3)
+        else:
+            byte_put(out, o + 3, 61)
+        o += 4
+        i += 3
+    byte_put(out, o, 0)
+    return out
+
+# Base64 解码，返回新串（调用方 free_str）。非法字符跳过，'=' 终止。
+def base64_decode(s: str) -> str:
+    n = len(s)
+    out = alloc_bytes(n + 1)
+    o = 0
+    acc = 0
+    bits = 0
+    i = 0
+    stop = false
+    while i < n and stop == false:
+        c = byte(s, i)
+        if c == 61:
+            stop = true
+        else:
+            v = _b64_val(c)
+            if v >= 0:
+                acc = ((acc << 6) | v) & 16777215
+                bits += 6
+                if bits >= 8:
+                    bits -= 8
+                    byte_put(out, o, (acc >> bits) & 255)
+                    o += 1
+        i += 1
+    byte_put(out, o, 0)
+    return out
+
+# 编码后长度（含 '=' 填充）
+def base64_encoded_len(n: int) -> int:
+    return ((n + 2) / 3) * 4

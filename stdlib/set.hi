@@ -1,0 +1,171 @@
+# Hi 标准库 —— set：字符串集合（0.1.13 新增）
+#
+# 基于编译器内建的 dict（FNV-1a 哈希 + 开放寻址，摊销 O(1)）：集合元素存为 key，
+# 值固定 "1"。句柄就是 dict 句柄（源码层 str）；修改操作返回（可能扩容后的）新句柄，
+# 调用方接回：s = set_add(s, "x")。
+#
+# 元素顺序不保证（哈希序）；需要稳定输出请用 set_keys(s, sep) 后自行排序。
+
+def set_new(cap: int) -> str:
+    return dict_new(cap)
+
+def set_add(s: str, k: str) -> str:
+    return dict_put(s, k, "1")
+
+def set_has(s: str, k: str) -> bool:
+    return dict_has(s, k)
+
+def set_del(s: str, k: str) -> str:
+    return dict_del(s, k)
+
+def set_len(s: str) -> int:
+    return dict_len(s)
+
+def set_clear() -> str:
+    return dict_new(8)
+
+# 所有元素用单字节分隔符 sep 连接（sep 传 -1 表示无分隔）。返回新串需 free_str。
+def set_keys(s: str, sep: int) -> str:
+    return dict_keys_join(s, sep)
+
+# 取 [st, st+cnt) 子串（本模块自包含，不 use "string"）。返回新串需 free_str。
+def _set_sub(s: str, st: int, cnt: int) -> str:
+    if cnt < 0:
+        cnt = 0
+    out = alloc_bytes(cnt + 1)
+    i = 0
+    while i < cnt:
+        byte_put(out, i, byte(s, st + i))
+        i += 1
+    byte_put(out, cnt, 0)
+    return out
+
+# 以字节 1 为分隔符的段数（空串返回 0）。
+def _set_cnt(ks: str) -> int:
+    n = len(ks)
+    if n == 0:
+        return 0
+    c = 1
+    i = 0
+    while i < n:
+        if byte(ks, i) == 1:
+            c += 1
+        i += 1
+    return c
+
+# 取字节 1 分隔的第 idx 段，返回新串需 free_str；越界返回空串。
+def _set_nth(ks: str, idx: int) -> str:
+    n = len(ks)
+    seg = 0
+    st = 0
+    i = 0
+    while i <= n:
+        if i == n or byte(ks, i) == 1:
+            if seg == idx:
+                return _set_sub(clone(ks), st, i - st)
+            seg += 1
+            st = i + 1
+        i += 1
+    return _set_sub(clone(ks), 0, 0)
+
+# 并集 a ∪ b，返回新集合句柄。
+def set_union(a: str, b: str) -> str:
+    d = dict_new(dict_len(a) + dict_len(b) + 4)
+    ka = dict_keys_join(a, 1)
+    na = _set_cnt(clone(ka))
+    i = 0
+    while i < na:
+        k = _set_nth(clone(ka), i)
+        d = dict_put(d, clone(k), "1")
+        free_str(k)
+        i += 1
+    free_str(ka)
+    kb = dict_keys_join(b, 1)
+    nb = _set_cnt(clone(kb))
+    i = 0
+    while i < nb:
+        k = _set_nth(clone(kb), i)
+        d = dict_put(d, clone(k), "1")
+        free_str(k)
+        i += 1
+    free_str(kb)
+    return d
+
+# 交集 a ∩ b，返回新集合句柄。
+def set_inter(a: str, b: str) -> str:
+    d = dict_new(8)
+    ka = dict_keys_join(a, 1)
+    na = _set_cnt(clone(ka))
+    i = 0
+    while i < na:
+        k = _set_nth(clone(ka), i)
+        if dict_has(b, clone(k)) == true:
+            d = dict_put(d, clone(k), "1")
+        free_str(k)
+        i += 1
+    free_str(ka)
+    return d
+
+# 差集 a - b，返回新集合句柄。
+def set_diff(a: str, b: str) -> str:
+    d = dict_new(8)
+    ka = dict_keys_join(a, 1)
+    na = _set_cnt(clone(ka))
+    i = 0
+    while i < na:
+        k = _set_nth(clone(ka), i)
+        if dict_has(b, clone(k)) == false:
+            d = dict_put(d, clone(k), "1")
+        free_str(k)
+        i += 1
+    free_str(ka)
+    return d
+
+# a 是否为 b 的子集。
+def set_is_subset(a: str, b: str) -> bool:
+    if dict_len(a) > dict_len(b):
+        return false
+    ka = dict_keys_join(a, 1)
+    na = _set_cnt(clone(ka))
+    ok = true
+    i = 0
+    while i < na:
+        k = _set_nth(clone(ka), i)
+        if dict_has(b, clone(k)) == false:
+            ok = false
+        free_str(k)
+        i += 1
+    free_str(ka)
+    return ok
+
+# 两集合元素完全相同。
+def set_equal(a: str, b: str) -> bool:
+    if dict_len(a) != dict_len(b):
+        return false
+    return set_is_subset(clone(a), clone(b))
+
+# 展示用："{a, b}" 形式（顺序为哈希序）。返回新串需 free_str。
+def set_show(s: str) -> str:
+    n = dict_len(s)
+    cur = _set_sub("", 0, 0)
+    nxt = concat(cur, "{")
+    free_str(cur)
+    cur = nxt
+    ks = dict_keys_join(s, 1)
+    cnt = _set_cnt(clone(ks))
+    i = 0
+    while i < cnt:
+        if i > 0:
+            nxt = concat(cur, ", ")
+            free_str(cur)
+            cur = nxt
+        k = _set_nth(clone(ks), i)
+        nxt = concat(cur, clone(k))
+        free_str(k)
+        free_str(cur)
+        cur = nxt
+        i += 1
+    free_str(ks)
+    nxt = concat(cur, "}")
+    free_str(cur)
+    return nxt

@@ -1,0 +1,40 @@
+# Hi 标准库 —— dict：原生哈希字典（0.2 起为编译器内建）
+#
+# 历史：0.1.8 的 dict 是在标准库里用「平行数组 + 字符串槽编码」模拟的
+#   （d: [str] = dict_new(cap)，定容、每次 put 复制 key/value、需要手写扩容）。
+# 0.2 起 dict 下沉为编译器内建能力：
+#   - 类型 `dict`（不透明句柄，源码层是 str 的别名）；
+#   - 内置函数 dict_new / dict_put / dict_get / ...（无需 use，直接可用）；
+#   - 运行时是开放寻址哈希表（FNV-1a 64 位哈希、线性探测、墓碑删除、
+#     负载因子 > 0.7 自动扩容，摊销 O(1)），C 实现经 LLVM IR 嵌入，
+#     两端（hi / hic）共用同一份 stdlib/native_rt.ll，行为逐字一致。
+#
+# 用法（与 0.1.8 的调用形态完全一致）：
+#     d: dict = dict_new(8)
+#     d = dict_put(d, "a", "1")
+#     d = dict_put(d, "a", "3")        # 覆盖
+#     print(dict_get(d, "a"))          # 3（借用：下一次覆盖/删除/释放前有效）
+#     print(dict_has(d, "a"))          # True
+#     d = dict_del(d, "a")
+#     print(dict_keys_join(d, 44))     # 新分配，可 free_str
+#     dict_free(d)
+#
+# 语义要点：
+#   1. dict_put / dict_del 返回（可能扩容后的）句柄，调用方接回：d = dict_put(d, k, v)。
+#   2. key 与 value 在 put 时由运行时复制，传入任意 str（含字面量）都安全。
+#   3. dict_get 返回内部指针（借用，不要 free_str）；需要独立副本用 clone(v)。
+#   4. dict_get 缺键返回空串 ""；dict_get_or 返回调用方给的默认值。
+#   5. dict_free 释放整张表；释放后句柄不可再用。
+#   6. 旧版定容 API 里的 dict_cap / dict_used / dict_has / dict_keys_join /
+#      dict_to_json 全部保留，且自动扩容后不再需要 dict_full 判断。
+#
+# 本文件只保留旧 API 里的两个纯 Hi 便捷函数（内置里没有同名项），
+# 其余名字全部由编译器注入的 extern 声明提供。
+
+# 所有键拼成一条串（无分隔），等价于 dict_keys_join(d, -1)。新分配，可 free_str。
+def dict_keys_concat(d: str) -> str:
+    return dict_keys_join(d, -1)
+
+# 是否接近扩容阈值（内置 dict 会在 put 时自动扩容，保留此函数仅为兼容旧代码）。
+def dict_full(d: str) -> bool:
+    return dict_len(d) * 10 >= dict_cap(d) * 7

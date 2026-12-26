@@ -1,0 +1,188 @@
+# Hi 标准库 —— errors：错误码与结果约定（v1.0）
+#
+# 解决的问题：
+#   0.1.8 没有 Result<T, E>，也没有异常。若不作约定，服务端代码只能靠 `return -1`
+#   或直接 exit，调用方无法区分「参数错」「没找到」「内部错」。
+#   本模块给出一个**零成本的统一约定**，供后端 / 前端 / APP 三端共用。
+#
+# 约定：
+#   code == 0        成功
+#   code >  0        HTTP 语义错误码（400/401/403/404/409/422/429/500/503 ...）
+#   code <  0        系统层错误（-1 通用失败，-errno 风格）
+#
+# 典型用法（后端 handler）：
+#   code = check_input(body)
+#   if code != err_ok():
+#       return resp_error(code, err_reason(code))
+#   ...
+#
+# 注意：err_reason() 返回的是**静态串**（编译期常量），不要 free_str，也不要修改它。
+#      需要动态消息时用 err_message_of(code) 取得新分配副本。
+
+# ---------- 常用码 ----------
+
+def err_ok() -> int:
+    return 0
+
+def err_fail() -> int:
+    return -1
+
+def err_bad_request() -> int:
+    return 400
+
+def err_unauthorized() -> int:
+    return 401
+
+def err_forbidden() -> int:
+    return 403
+
+def err_not_found() -> int:
+    return 404
+
+def err_method_not_allowed() -> int:
+    return 405
+
+def err_conflict() -> int:
+    return 409
+
+def err_payload_too_large() -> int:
+    return 413
+
+def err_unprocessable() -> int:
+    return 422
+
+def err_too_many_requests() -> int:
+    return 429
+
+def err_internal() -> int:
+    return 500
+
+def err_not_implemented() -> int:
+    return 501
+
+def err_unavailable() -> int:
+    return 503
+
+# ---------- 判定 ----------
+
+def err_is_ok(code: int) -> bool:
+    return code == 0
+
+def err_is_fail(code: int) -> bool:
+    return code != 0
+
+def err_is_success_http(code: int) -> bool:
+    return code >= 200 and code <= 299
+
+def err_is_client(code: int) -> bool:
+    return code >= 400 and code <= 499
+
+def err_is_server(code: int) -> bool:
+    return code >= 500 and code <= 599
+
+# 是否值得重试：429 / 503 / 系统错误可重试，4xx 客户端错误重试无意义
+def err_retryable(code: int) -> bool:
+    again = false
+    if code < 0:
+        again = true
+    if code == 429:
+        again = true
+    if code == 503:
+        again = true
+    return again
+
+# ---------- 映射 ----------
+
+# 把系统调用的返回值（0 成功、非 0 失败）折叠成错误码
+def err_from_rc(rc: int) -> int:
+    code = 0
+    if rc != 0:
+        code = 500
+    return code
+
+# 把「找不到返回 -1」类函数的返回值折叠成 404 / 0
+def err_from_lookup(idx: int) -> int:
+    code = 0
+    if idx < 0:
+        code = 404
+    return code
+
+# ---------- 文案 ----------
+
+# 静态原因短语（编译期常量，勿 free）。
+# 这里刻意不用 elif 与「先赋值后覆盖」：hic 不支持 elif，hi 在
+# 「字符串字面量重复赋值 + elif」组合下会报解析错。早返回最稳。
+def err_reason(code: int) -> str:
+    if code == 0:
+        return "OK"
+    if code == 204:
+        return "No Content"
+    if code == 400:
+        return "Bad Request"
+    if code == 401:
+        return "Unauthorized"
+    if code == 403:
+        return "Forbidden"
+    if code == 404:
+        return "Not Found"
+    if code == 405:
+        return "Method Not Allowed"
+    if code == 409:
+        return "Conflict"
+    if code == 413:
+        return "Payload Too Large"
+    if code == 422:
+        return "Unprocessable Entity"
+    if code == 429:
+        return "Too Many Requests"
+    if code == 500:
+        return "Internal Server Error"
+    if code == 501:
+        return "Not Implemented"
+    if code == 503:
+        return "Service Unavailable"
+    return "Unknown Error"
+
+# 中文简述（面向终端用户，静态串）
+def err_reason_zh(code: int) -> str:
+    if code == 0:
+        return "成功"
+    if code == 204:
+        return "无内容"
+    if code == 400:
+        return "请求参数有误"
+    if code == 401:
+        return "请先登录"
+    if code == 403:
+        return "没有权限"
+    if code == 404:
+        return "内容不存在"
+    if code == 405:
+        return "请求方式不支持"
+    if code == 409:
+        return "数据冲突"
+    if code == 413:
+        return "内容过大"
+    if code == 422:
+        return "数据校验未通过"
+    if code == 429:
+        return "请求过于频繁"
+    if code == 500:
+        return "服务器内部错误"
+    if code == 501:
+        return "功能尚未实现"
+    if code == 503:
+        return "服务暂时不可用"
+    return "未知错误"
+
+# 新分配的原因短语副本（需要交给 JSON/模板时用，调用方 free_str）
+def err_message_of(code: int) -> str:
+    src = err_reason(code)
+    n = len(src)
+    out = alloc_bytes(n + 1)
+    i = 0
+    while i < n:
+        byte_put(out, i, byte(src, i))
+        i += 1
+    byte_put(out, n, 0)
+    return out

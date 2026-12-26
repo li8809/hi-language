@@ -1,0 +1,101 @@
+# Hi 标准库 —— bits：位运算工具（用 Hi 语言编写）
+# 依赖语言内建的位运算语法：& | ^ ~ << >>
+# 所有函数均为纯函数，参数为 int，返回 int。
+# 约定：n 为非负整数；位序号从 0（最低位）开始。
+
+# 测试第 k 位是否为 1
+def bit_test(n: int, k: int) -> bool:
+    mask = 1 << k
+    return (n & mask) != 0
+
+# 将第 k 位置 1
+def bit_set(n: int, k: int) -> int:
+    mask = 1 << k
+    return n | mask
+
+# 将第 k 位置 0
+def bit_clear(n: int, k: int) -> int:
+    mask = 1 << k
+    return n & ~mask
+
+# 翻转第 k 位
+def bit_toggle(n: int, k: int) -> int:
+    mask = 1 << k
+    return n ^ mask
+
+# 统计 n 的二进制中 1 的个数（Brian Kernighan 算法）
+def popcount(n: int) -> int:
+    c = 0
+    x = n
+    while x != 0:
+        x = x & (x - 1)
+        c += 1
+    return c
+
+# 判断 n 是否为 2 的幂（n>0 且 n&(n-1)==0）
+def is_power_of_two(n: int) -> bool:
+    if n <= 0:
+        return false
+    return (n & (n - 1)) == 0
+
+# 向下取到 2 的幂：返回 <= n 的最大 2 的幂（n>=1）
+def floor_power_of_two(n: int) -> int:
+    p = 1
+    while p * 2 <= n:
+        p = p * 2
+    return p
+
+# 向上取到 2 的幂：返回 >= n 的最小 2 的幂（n>=1）
+def ceil_power_of_two(n: int) -> int:
+    p = 1
+    while p < n:
+        p = p * 2
+    return p
+
+# 交换高低字节（仅低 16 位有效）
+def swap16(n: int) -> int:
+    hi = (n >> 8) & 255
+    lo = n & 255
+    return (lo << 8) | hi
+
+# 反转 8 位二进制
+def reverse8(n: int) -> int:
+    r = 0
+    i = 0
+    while i < 8:
+        r = (r << 1) | (n & 1)
+        n = n >> 1
+        i += 1
+    return r
+
+# 计算两个整数的按位异或距离（不同位数）
+def bit_distance(a: int, b: int) -> int:
+    return popcount(a ^ b)
+
+# 掩码取低 k 位：(1<<k)-1
+def low_mask(k: int) -> int:
+    return (1 << k) - 1
+
+# 循环左移 8 位
+def rotl8(n: int, k: int) -> int:
+    k = k & 7
+    return ((n << k) | (n >> (8 - k))) & 255
+
+# —— v1.1 交付增强新增 ——
+
+# 统计末尾连续 0 的个数（n 为 0 返回 64）
+def trailing_zeros(n: int) -> int:
+    if n == 0:
+        return 64
+    x = n
+    c = 0
+    while (x & 1) == 0:
+        c += 1
+        x = x >> 1
+    return c
+
+# 生成 [lo, hi] 区间为 1 的连续掩码（0<=lo<=hi<64）
+def bit_mask_range(lo: int, hi: int) -> int:
+    low = (1 << lo) - 1
+    high = (1 << (hi + 1)) - 1
+    return high ^ low

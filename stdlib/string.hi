@@ -1,0 +1,831 @@
+# Hi 标准库 —— string：字符串处理（用 Hi 语言编写）
+#
+# 约定：str 是 Move 类型。这些函数按值接收字符串并"消费"它们，
+#       若需保留原串，请用 clone(s) 传参。
+# 字符串为 C 风格（NUL 结尾），len(s)/byte(s,i) 按字节计。
+
+# 判断两串是否相等
+def str_eq(a: str, b: str) -> bool:
+    la = len(a)
+    lb = len(b)
+    if la != lb:
+        return false
+    i = 0
+    while i < la:
+        if byte(a, i) != byte(b, i):
+            return false
+        i += 1
+    return true
+
+# 查找子串 needle 在 haystack 中首次出现的位置，未找到返回 -1
+def str_find(haystack: str, needle: str) -> int:
+    n = len(haystack)
+    m = len(needle)
+    if m == 0:
+        return 0
+    if m > n:
+        return -1
+    i = 0
+    while i <= n - m:
+        matched = true
+        j = 0
+        while j < m:
+            if byte(haystack, i + j) != byte(needle, j):
+                matched = false
+                j = m
+            else:
+                j += 1
+        if matched:
+            return i
+        i += 1
+    return -1
+
+# 是否包含子串
+def str_contains(haystack: str, needle: str) -> bool:
+    return str_find(haystack, needle) >= 0
+
+# 是否以前缀开头
+def str_starts_with(s: str, prefix: str) -> bool:
+    n = len(prefix)
+    if n > len(s):
+        return false
+    i = 0
+    while i < n:
+        if byte(s, i) != byte(prefix, i):
+            return false
+        i += 1
+    return true
+
+# 是否以后缀结尾
+def str_ends_with(s: str, suffix: str) -> bool:
+    n = len(suffix)
+    total = len(s)
+    if n > total:
+        return false
+    start = total - n
+    i = 0
+    while i < n:
+        if byte(s, start + i) != byte(suffix, i):
+            return false
+        i += 1
+    return true
+
+# 取子串 [start, start+count)，返回新分配的字符串（调用方负责 free_str）
+def str_sub(s: str, start: int, count: int) -> str:
+    n = len(s)
+    if start < 0:
+        start = 0
+    if start > n:
+        start = n
+    if count < 0:
+        count = 0
+    if start + count > n:
+        count = n - start
+    out = alloc_bytes(count + 1)
+    i = 0
+    while i < count:
+        byte_put(out, i, byte(s, start + i))
+        i += 1
+    byte_put(out, count, 0)
+    return out
+
+# 转大写（仅 ASCII a-z）
+def str_upper(s: str) -> str:
+    n = len(s)
+    out = alloc_bytes(n + 1)
+    i = 0
+    while i < n:
+        c = byte(s, i)
+        if c >= 97 and c <= 122:
+            c = c - 32
+        byte_put(out, i, c)
+        i += 1
+    byte_put(out, n, 0)
+    return out
+
+# 转小写（仅 ASCII A-Z）
+def str_lower(s: str) -> str:
+    n = len(s)
+    out = alloc_bytes(n + 1)
+    i = 0
+    while i < n:
+        c = byte(s, i)
+        if c >= 65 and c <= 90:
+            c = c + 32
+        byte_put(out, i, c)
+        i += 1
+    byte_put(out, n, 0)
+    return out
+
+# 统计某个字节出现次数
+def str_count_byte(s: str, c: int) -> int:
+    n = len(s)
+    total = 0
+    i = 0
+    while i < n:
+        if byte(s, i) == c:
+            total += 1
+        i += 1
+    return total
+
+# 是否为空串
+def str_empty(s: str) -> bool:
+    return len(s) == 0
+
+# 重复字符串 n 次，返回新串；n <= 0 返回空串（0.1.13 修复：此前负数会导致越界分配/段错误）
+def str_repeat(s: str, n: int) -> str:
+    m = len(s)
+    total = m * n
+    if n <= 0 or m == 0:
+        total = 0
+    out = alloc_bytes(total + 1)
+    k = 0
+    while k < n:
+        i = 0
+        while i < m:
+            byte_put(out, k * m + i, byte(s, i))
+            i += 1
+        k += 1
+    byte_put(out, total, 0)
+    return out
+
+# —— v1.9.0 新增 ——
+
+# 去除首尾 ASCII 空白（空格/制表/换行/回车），返回新串（调用方 free_str）
+def str_trim(s: str) -> str:
+    n = len(s)
+    start = 0
+    end = n
+    scanning = true
+    while scanning and start < n:
+        c = byte(s, start)
+        if c == 32 or c == 9 or c == 10 or c == 13:
+            start += 1
+        else:
+            scanning = false
+    scanning = true
+    while scanning and end > start:
+        c = byte(s, end - 1)
+        if c == 32 or c == 9 or c == 10 or c == 13:
+            end -= 1
+        else:
+            scanning = false
+    count = end - start
+    out = alloc_bytes(count + 1)
+    i = 0
+    while i < count:
+        byte_put(out, i, byte(s, start + i))
+        i += 1
+    byte_put(out, count, 0)
+    return out
+
+# 反转字符串，返回新串（调用方 free_str）
+def str_reverse(s: str) -> str:
+    n = len(s)
+    out = alloc_bytes(n + 1)
+    i = 0
+    while i < n:
+        byte_put(out, i, byte(s, n - 1 - i))
+        i += 1
+    byte_put(out, n, 0)
+    return out
+
+# —— v1.9.10 新增 ——
+
+# 按单字节分隔符 sep 取第 n 段（0-based），返回新分配字符串（调用方 free_str）。
+# 找不到该段返回空串。例：str_split_nth("a,b,c", 44, 1) -> "b"
+def str_split_nth(s: str, sep: int, nth: int) -> str:
+    n = len(s)
+    seg = 0
+    start = 0
+    i = 0
+    while i <= n:
+        if i == n or byte(s, i) == sep:
+            if seg == nth:
+                cnt = i - start
+                out = alloc_bytes(cnt + 1)
+                j = 0
+                while j < cnt:
+                    byte_put(out, j, byte(s, start + j))
+                    j += 1
+                byte_put(out, cnt, 0)
+                return out
+            seg += 1
+            start = i + 1
+        i += 1
+    out2 = alloc_bytes(1)
+    byte_put(out2, 0, 0)
+    return out2
+
+# 用单字节分隔符 sep 连接两串，返回新分配字符串（调用方 free_str）。
+def str_join2(a: str, b: str, sep: int) -> str:
+    la = len(a)
+    lb = len(b)
+    out = alloc_bytes(la + lb + 2)
+    i = 0
+    while i < la:
+        byte_put(out, i, byte(a, i))
+        i += 1
+    byte_put(out, la, sep)
+    i = 0
+    while i < lb:
+        byte_put(out, la + 1 + i, byte(b, i))
+        i += 1
+    byte_put(out, la + lb + 1, 0)
+    return out
+
+# —— v1.1 交付增强新增 ——
+
+# 取第 i 个字节值（越界返回 -1）
+def str_byte_at(s: str, i: int) -> int:
+    n = len(s)
+    if i < 0:
+        return -1
+    if i >= n:
+        return -1
+    return byte(s, i)
+
+# 字典序比较：a<b 返回 -1，a==b 返回 0，a>b 返回 1
+def str_compare(a: str, b: str) -> int:
+    n = len(a)
+    m = len(b)
+    limit = n
+    if m < limit:
+        limit = m
+    i = 0
+    while i < limit:
+        ca = byte(a, i)
+        cb = byte(b, i)
+        if ca < cb:
+            return -1
+        if ca > cb:
+            return 1
+        i += 1
+    if n < m:
+        return -1
+    if n > m:
+        return 1
+    return 0
+
+# 是否全部由 ASCII 数字组成（空串返回 false）
+def str_is_digit(s: str) -> bool:
+    n = len(s)
+    if n == 0:
+        return false
+    i = 0
+    while i < n:
+        c = byte(s, i)
+        if c < 48:
+            return false
+        if c > 57:
+            return false
+        i += 1
+    return true
+
+# —— 0.1.6 新增：查找/替换/裁剪/填充 ——
+
+# 从字节下标 start 起查找子串，返回首次出现位置；未找到返回 -1。
+def str_index_of(s: str, sub: str, start: int) -> int:
+    n = len(s)
+    m = len(sub)
+    if m == 0:
+        if start < 0:
+            return 0
+        if start > n:
+            return -1
+        return start
+    if start < 0:
+        start = 0
+    if m > n or start > n - m:
+        return -1
+    i = start
+    while i <= n - m:
+        matched = true
+        j = 0
+        while j < m:
+            if byte(s, i + j) != byte(sub, j):
+                matched = false
+                j = m
+            else:
+                j += 1
+        if matched:
+            return i
+        i += 1
+    return -1
+
+# 查找子串最后一次出现位置；未找到返回 -1。
+def str_last_index_of(s: str, sub: str) -> int:
+    n = len(s)
+    m = len(sub)
+    if m == 0:
+        return n
+    if m > n:
+        return -1
+    last = -1
+    i = 0
+    while i <= n - m:
+        matched = true
+        j = 0
+        while j < m:
+            if byte(s, i + j) != byte(sub, j):
+                matched = false
+                j = m
+            else:
+                j += 1
+        if matched:
+            last = i
+            i += m
+        else:
+            i += 1
+    return last
+
+# 子串出现次数（不重叠）。
+def str_count_substr(s: str, sub: str) -> int:
+    m = len(sub)
+    if m == 0:
+        return 0
+    n = len(s)
+    cnt = 0
+    i = 0
+    while i <= n - m:
+        matched = true
+        j = 0
+        while j < m:
+            if byte(s, i + j) != byte(sub, j):
+                matched = false
+                j = m
+            else:
+                j += 1
+        if matched:
+            cnt += 1
+            i += m
+        else:
+            i += 1
+    return cnt
+
+# 替换全部不重叠的 from 为 to，返回新串（调用方 free_str）。
+def str_replace(s: str, from: str, to: str) -> str:
+    lf = len(from)
+    if lf == 0:
+        return clone(s)
+    n = len(s)
+    lt = len(to)
+    cnt = str_count_substr(clone(s), clone(from))
+    total = n + cnt * (lt - lf)
+    out = alloc_bytes(total + 1)
+    o = 0
+    i = 0
+    while i < n:
+        hit = false
+        if i <= n - lf:
+            if byte(s, i) == byte(from, 0):
+                hit = true
+                j = 1
+                while j < lf:
+                    if byte(s, i + j) != byte(from, j):
+                        hit = false
+                        j = lf
+                    else:
+                        j += 1
+        if hit == true:
+            j = 0
+            while j < lt:
+                byte_put(out, o, byte(to, j))
+                o += 1
+                j += 1
+            i += lf
+        else:
+            byte_put(out, o, byte(s, i))
+            o += 1
+            i += 1
+    byte_put(out, o, 0)
+    return out
+
+# 只替换第一处，返回新串（调用方 free_str）。
+def str_replace_first(s: str, from: str, to: str) -> str:
+    lf = len(from)
+    if lf == 0:
+        return clone(s)
+    pos = str_index_of(clone(s), clone(from), 0)
+    if pos < 0:
+        return clone(s)
+    n = len(s)
+    lt = len(to)
+    total = n - lf + lt
+    out = alloc_bytes(total + 1)
+    i = 0
+    while i < pos:
+        byte_put(out, i, byte(s, i))
+        i += 1
+    j = 0
+    while j < lt:
+        byte_put(out, pos + j, byte(to, j))
+        j += 1
+    k = pos + lf
+    while k < n:
+        byte_put(out, lt + k - lf, byte(s, k))
+        k += 1
+    byte_put(out, total, 0)
+    return out
+
+# 去除左侧 ASCII 空白，返回新串（调用方 free_str）。
+def str_trim_left(s: str) -> str:
+    n = len(s)
+    i = 0
+    scanning = true
+    while scanning and i < n:
+        c = byte(s, i)
+        if c == 32 or c == 9 or c == 10 or c == 13:
+            i += 1
+        else:
+            scanning = false
+    return str_sub(clone(s), i, n - i)
+
+# 去除右侧 ASCII 空白，返回新串（调用方 free_str）。
+def str_trim_right(s: str) -> str:
+    n = len(s)
+    e = n
+    scanning = true
+    while scanning and e > 0:
+        c = byte(s, e - 1)
+        if c == 32 or c == 9 or c == 10 or c == 13:
+            e -= 1
+        else:
+            scanning = false
+    return str_sub(clone(s), 0, e)
+
+# 左侧补 pad 字节到 width，返回新串（调用方 free_str）。已够长则复制原串。
+def str_pad_left(s: str, width: int, pad: int) -> str:
+    n = len(s)
+    if width <= n:
+        return str_sub(clone(s), 0, n)
+    out = alloc_bytes(width + 1)
+    k = 0
+    while k < width - n:
+        byte_put(out, k, pad)
+        k += 1
+    i = 0
+    while i < n:
+        byte_put(out, width - n + i, byte(s, i))
+        i += 1
+    byte_put(out, width, 0)
+    return out
+
+# 右侧补 pad 字节到 width，返回新串（调用方 free_str）。
+def str_pad_right(s: str, width: int, pad: int) -> str:
+    n = len(s)
+    if width <= n:
+        return str_sub(clone(s), 0, n)
+    out = alloc_bytes(width + 1)
+    i = 0
+    while i < n:
+        byte_put(out, i, byte(s, i))
+        i += 1
+    while i < width:
+        byte_put(out, i, pad)
+        i += 1
+    byte_put(out, width, 0)
+    return out
+
+# 取第 i 个字节组成单字节字符串；越界返回空串。
+def str_char_at(s: str, i: int) -> str:
+    n = len(s)
+    if i < 0 or i >= n:
+        out0 = alloc_bytes(1)
+        byte_put(out0, 0, 0)
+        return out0
+    out = alloc_bytes(2)
+    byte_put(out, 0, byte(s, i))
+    byte_put(out, 1, 0)
+    return out
+
+# 按单字节分隔符切分后的段数（空串返回 1）。
+def str_split_count(s: str, sep: int) -> int:
+    n = len(s)
+    cnt = 1
+    i = 0
+    while i < n:
+        if byte(s, i) == sep:
+            cnt += 1
+        i += 1
+    return cnt
+
+# 十六进制编码（小写），返回新串（调用方 free_str）。
+def str_hex_encode(s: str) -> str:
+    n = len(s)
+    out = alloc_bytes(n * 2 + 1)
+    i = 0
+    while i < n:
+        c = byte(s, i)
+        hi = (c >> 4) & 15
+        lo = c & 15
+        if hi < 10:
+            byte_put(out, i * 2, 48 + hi)
+        else:
+            byte_put(out, i * 2, 87 + hi)
+        if lo < 10:
+            byte_put(out, i * 2 + 1, 48 + lo)
+        else:
+            byte_put(out, i * 2 + 1, 87 + lo)
+        i += 1
+    byte_put(out, n * 2, 0)
+    return out
+
+# 十六进制解码（忽略非法字符与奇数尾字节），返回新串（调用方 free_str）。
+def str_hex_decode(s: str) -> str:
+    n = len(s)
+    out = alloc_bytes(n / 2 + 1)
+    o = 0
+    i = 0
+    while i + 1 < n:
+        h = _hex_val(byte(s, i))
+        l = _hex_val(byte(s, i + 1))
+        if h >= 0:
+            if l >= 0:
+                byte_put(out, o, h * 16 + l)
+                o += 1
+                i += 2
+            else:
+                i += 1
+        else:
+            i += 1
+    byte_put(out, o, 0)
+    return out
+
+# 十六进制字符转数值；非法返回 -1
+def _hex_val(c: int) -> int:
+    if c >= 48:
+        if c <= 57:
+            return c - 48
+    if c >= 97:
+        if c <= 102:
+            return c - 87
+    if c >= 65:
+        if c <= 70:
+            return c - 55
+    return -1
+
+# —— 0.1.13 新增：拼接 / 插入 / 裁剪 / 判定 / 编辑距离 ——
+
+# 用单字节分隔符 sep 连接字符串列表，返回新串（调用方 free_str）。
+def str_join(xs: [str], sep: int) -> str:
+    n = len(xs)
+    if n == 0:
+        e = alloc_bytes(1)
+        byte_put(e, 0, 0)
+        return e
+    total = n - 1
+    i = 0
+    while i < n:
+        total += len(xs[i])
+        i += 1
+    out = alloc_bytes(total + 1)
+    o = 0
+    i = 0
+    while i < n:
+        if i > 0:
+            byte_put(out, o, sep)
+            o += 1
+        k = 0
+        m = len(xs[i])
+        while k < m:
+            byte_put(out, o, byte(xs[i], k))
+            o += 1
+            k += 1
+        i += 1
+    byte_put(out, o, 0)
+    return out
+
+# 在 pos 处插入 ins（pos 越界自动收敛到首尾），返回新串（调用方 free_str）。
+def str_insert(s: str, pos: int, ins: str) -> str:
+    n = len(s)
+    if pos < 0:
+        pos = 0
+    if pos > n:
+        pos = n
+    m = len(ins)
+    out = alloc_bytes(n + m + 1)
+    i = 0
+    while i < pos:
+        byte_put(out, i, byte(s, i))
+        i += 1
+    i = 0
+    while i < m:
+        byte_put(out, pos + i, byte(ins, i))
+        i += 1
+    i = pos
+    while i < n:
+        byte_put(out, i + m, byte(s, i))
+        i += 1
+    byte_put(out, n + m, 0)
+    return out
+
+# 去除前缀 prefix（存在才去），返回新串（调用方 free_str）。
+def str_strip_prefix(s: str, prefix: str) -> str:
+    n = len(s)
+    m = len(prefix)
+    if m > 0:
+        if str_starts_with(clone(s), clone(prefix)):
+            return str_sub(clone(s), m, n - m)
+    return str_sub(clone(s), 0, n)
+
+# 去除后缀 suffix（存在才去），返回新串（调用方 free_str）。
+def str_strip_suffix(s: str, suffix: str) -> str:
+    n = len(s)
+    m = len(suffix)
+    if m > 0:
+        if str_ends_with(clone(s), clone(suffix)):
+            return str_sub(clone(s), 0, n - m)
+    return str_sub(clone(s), 0, n)
+
+# 去除首尾指定字节 c，返回新串（调用方 free_str）。
+def str_trim_char(s: str, c: int) -> str:
+    n = len(s)
+    st = 0
+    en = n
+    go = true
+    while go and st < en:
+        if byte(s, st) == c:
+            st += 1
+        else:
+            go = false
+    go = true
+    while go and en > st:
+        if byte(s, en - 1) == c:
+            en -= 1
+        else:
+            go = false
+    return str_sub(clone(s), st, en - st)
+
+# 是否全部为 ASCII 字母（空串返回 false）。
+def str_is_alpha(s: str) -> bool:
+    n = len(s)
+    if n == 0:
+        return false
+    i = 0
+    while i < n:
+        c = byte(s, i)
+        ok = false
+        if c >= 65 and c <= 90:
+            ok = true
+        if c >= 97 and c <= 122:
+            ok = true
+        if ok == false:
+            return false
+        i += 1
+    return true
+
+# 是否全部为 ASCII 字母或数字（空串返回 false）。
+def str_is_alnum(s: str) -> bool:
+    n = len(s)
+    if n == 0:
+        return false
+    i = 0
+    while i < n:
+        c = byte(s, i)
+        ok = false
+        if c >= 48 and c <= 57:
+            ok = true
+        if c >= 65 and c <= 90:
+            ok = true
+        if c >= 97 and c <= 122:
+            ok = true
+        if ok == false:
+            return false
+        i += 1
+    return true
+
+# 是否全部为空白（空格/制表/换行/回车；空串返回 false）。
+def str_is_space(s: str) -> bool:
+    n = len(s)
+    if n == 0:
+        return false
+    i = 0
+    while i < n:
+        c = byte(s, i)
+        if c != 32 and c != 9 and c != 10 and c != 13:
+            return false
+        i += 1
+    return true
+
+# 是否为全大写（至少含一个字母、且不含小写字母）。
+def str_is_upper(s: str) -> bool:
+    n = len(s)
+    seen = false
+    i = 0
+    while i < n:
+        c = byte(s, i)
+        if c >= 97 and c <= 122:
+            return false
+        if c >= 65 and c <= 90:
+            seen = true
+        i += 1
+    return seen
+
+# 是否为全小写（至少含一个字母、且不含大写字母）。
+def str_is_lower(s: str) -> bool:
+    n = len(s)
+    seen = false
+    i = 0
+    while i < n:
+        c = byte(s, i)
+        if c >= 65 and c <= 90:
+            return false
+        if c >= 97 and c <= 122:
+            seen = true
+        i += 1
+    return seen
+
+# 单词首字母大写（ASCII），返回新串（调用方 free_str）。
+def str_title(s: str) -> str:
+    n = len(s)
+    out = alloc_bytes(n + 1)
+    newword = true
+    i = 0
+    while i < n:
+        c = byte(s, i)
+        if newword == true:
+            if c >= 97 and c <= 122:
+                c = c - 32
+            if c != 32 and c != 9:
+                newword = false
+        else:
+            if c == 32 or c == 9:
+                newword = true
+        byte_put(out, i, c)
+        i += 1
+    byte_put(out, n, 0)
+    return out
+
+# 截断到 width 字节，超长时以 tail 结尾（tail 不超宽度）。返回新串（调用方 free_str）。
+def str_truncate(s: str, width: int, tail: str) -> str:
+    n = len(s)
+    if width <= 0:
+        e = alloc_bytes(1)
+        byte_put(e, 0, 0)
+        return e
+    if n <= width:
+        return str_sub(clone(s), 0, n)
+    lt = len(tail)
+    if lt >= width:
+        return str_sub(clone(s), 0, width)
+    return concat(str_sub(clone(s), 0, width - lt), clone(tail))
+
+# 居中填充到 width 字节，返回新串（调用方 free_str）。
+def str_center(s: str, width: int, pad: int) -> str:
+    n = len(s)
+    if width <= n:
+        return str_sub(clone(s), 0, n)
+    left = (width - n) / 2
+    right = width - n - left
+    out = alloc_bytes(width + 1)
+    i = 0
+    while i < left:
+        byte_put(out, i, pad)
+        i += 1
+    i = 0
+    while i < n:
+        byte_put(out, left + i, byte(s, i))
+        i += 1
+    i = 0
+    while i < right:
+        byte_put(out, left + n + i, pad)
+        i += 1
+    byte_put(out, width, 0)
+    return out
+
+# 编辑距离（Levenshtein）：插入/删除/替换各计 1。
+def str_levenshtein(a: str, b: str) -> int:
+    n = len(a)
+    m = len(b)
+    if n == 0:
+        return m
+    if m == 0:
+        return n
+    prev: [int] = list_new(m + 1)
+    cur: [int] = list_new(m + 1)
+    j = 0
+    while j <= m:
+        prev[j] = j
+        j += 1
+    i = 1
+    while i <= n:
+        cur[0] = i
+        j = 1
+        while j <= m:
+            cost = 1
+            if byte(a, i - 1) == byte(b, j - 1):
+                cost = 0
+            v = prev[j] + 1
+            if cur[j - 1] + 1 < v:
+                v = cur[j - 1] + 1
+            if prev[j - 1] + cost < v:
+                v = prev[j - 1] + cost
+            cur[j] = v
+            j += 1
+        j = 0
+        while j <= m:
+            prev[j] = cur[j]
+            j += 1
+        i += 1
+    return prev[m]

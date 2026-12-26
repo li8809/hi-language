@@ -1,0 +1,27 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'dev.hi.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId '__ANDROID_ID__'
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName '__APP_VERSION__'
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

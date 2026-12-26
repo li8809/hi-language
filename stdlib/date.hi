@@ -1,0 +1,175 @@
+# Hi 标准库 —— date：公允历日期换算（0.1.13 新增）
+#
+# 以「1970-01-01 起的天数」为中心（Howard Hinnant 的 civil 算法，纯整数运算）：
+#   date_to_days(y, m, d)   年月日 -> 天数（可为负）
+#   date_year / date_month / date_day   天数 -> 年月日分量
+#   date_weekday(z)         0=周日, 1=周一 ... 6=周六
+#   date_iso(z)             "YYYY-MM-DD"
+#   date_datetime(secs)     epoch 秒 -> "YYYY-MM-DD HH:MM:SS"（UTC）
+# 本模块自包含，不依赖其他标准库模块。
+
+# 向下取整除法（Hi 的 / 对负数是向零截断，这里补成 floor）
+def _d_fdiv(a: int, b: int) -> int:
+    q = a / b
+    r = a % b
+    if r != 0 and (a < 0) != (b < 0):
+        q -= 1
+    return q
+
+# 正余数 a mod b（b > 0）
+def _d_mod(a: int, b: int) -> int:
+    r = a % b
+    if r < 0:
+        r += b
+    return r
+
+# 闰年判断
+def date_is_leap(y: int) -> bool:
+    if y % 400 == 0:
+        return true
+    if y % 100 == 0:
+        return false
+    if y % 4 == 0:
+        return true
+    return false
+
+# 某年某月的天数（月份越界返回 0）
+def date_days_in_month(y: int, m: int) -> int:
+    if m == 2:
+        if date_is_leap(y) == true:
+            return 29
+        return 28
+    if m == 4 or m == 6 or m == 9 or m == 11:
+        return 30
+    if m >= 1 and m <= 12:
+        return 31
+    return 0
+
+# 年月日是否合法
+def date_is_valid(y: int, m: int, d: int) -> bool:
+    if m < 1 or m > 12:
+        return false
+    if d < 1:
+        return false
+    if d > date_days_in_month(y, m):
+        return false
+    return true
+
+#  Civil -> days：1970-01-01 为 0
+def date_to_days(y: int, m: int, d: int) -> int:
+    yy = y
+    if m <= 2:
+        yy = y - 1
+    era = _d_fdiv(yy, 400)
+    yoe = yy - era * 400
+    mp = _d_mod(m + 9, 12)
+    doy = (153 * mp + 2) / 5 + d - 1
+    doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+
+# days -> 年
+def date_year(z: int) -> int:
+    z2 = z + 719468
+    era = _d_fdiv(z2, 146097)
+    doe = z2 - era * 146097
+    yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    y = yoe + era * 400
+    doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    mp = (5 * doy + 2) / 153
+    m = mp + 3
+    if mp >= 10:
+        m = mp - 9
+    if m <= 2:
+        y += 1
+    return y
+
+# days -> 月
+def date_month(z: int) -> int:
+    z2 = z + 719468
+    era = _d_fdiv(z2, 146097)
+    doe = z2 - era * 146097
+    yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    mp = (5 * doy + 2) / 153
+    m = mp + 3
+    if mp >= 10:
+        m = mp - 9
+    return m
+
+# days -> 日
+def date_day(z: int) -> int:
+    z2 = z + 719468
+    era = _d_fdiv(z2, 146097)
+    doe = z2 - era * 146097
+    yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    mp = (5 * doy + 2) / 153
+    d = doy - (153 * mp + 2) / 5 + 1
+    return d
+
+# 星期：0=周日，1=周一 … 6=周六
+def date_weekday(z: int) -> int:
+    return _d_mod(z + 4, 7)
+
+# 两位补零文本（内部用）
+def _d_pad2(n: int) -> str:
+    if n < 10:
+        return concat("0", i2s(n))
+    return i2s(n)
+
+# "YYYY-MM-DD"（ISO 8601），返回新串需 free_str。
+def date_iso(z: int) -> str:
+    y = date_year(clone(z))
+    m = date_month(clone(z))
+    d = date_day(z)
+    a = concat(i2s(y), "-")
+    b = concat(a, _d_pad2(m))
+    free_str(a)
+    c = concat(b, "-")
+    free_str(b)
+    e = concat(c, _d_pad2(d))
+    free_str(c)
+    return e
+
+# epoch 秒（UTC）-> "YYYY-MM-DD HH:MM:SS"，返回新串需 free_str。
+def date_datetime(secs: int) -> str:
+    days = _d_fdiv(secs, 86400)
+    rem = secs - days * 86400
+    h = rem / 3600
+    mi = (rem % 3600) / 60
+    s = rem % 60
+    dpart = date_iso(clone(days))
+    out = concat(dpart, " ")
+    free_str(dpart)
+    t1 = concat(_d_pad2(h), ":")
+    t2 = concat(t1, _d_pad2(mi))
+    free_str(t1)
+    t3 = concat(t2, ":")
+    free_str(t2)
+    t4 = concat(t3, _d_pad2(s))
+    free_str(t3)
+    res = concat(out, t4)
+    free_str(out)
+    free_str(t4)
+    return res
+
+# 今天之后 n 天的日期串（给定时长/计划用）。返回新串需 free_str。
+def date_add_days_iso(z: int, n: int) -> str:
+    return date_iso(z + n)
+
+# 星期英文缩写（"Sun".."Sat"），返回新串需 free_str。
+def date_weekday_name(z: int) -> str:
+    w = date_weekday(clone(z))
+    if w == 0:
+        return "Sun"
+    if w == 1:
+        return "Mon"
+    if w == 2:
+        return "Tue"
+    if w == 3:
+        return "Wed"
+    if w == 4:
+        return "Thu"
+    if w == 5:
+        return "Fri"
+    return "Sat"

@@ -1,0 +1,185 @@
+# Hi 标准库 —— csv：CSV 行解析与写出（纯函数式，双编译器一致）
+# 约定：分隔符为逗号 44；字段可用双引号包裹，引号内 `""` 表示一个 `"`，
+#       引号内可含逗号。函数返回标量、[str] 或新分配的 str（需 free_str）。
+# 无嵌套 use：本模块自包含，不依赖其他标准库模块。
+
+
+# 本模块自包含（不 use "string"），自带取子串助手。返回新串。
+def _csv_slice(s: str, start: int, cnt: int) -> str:
+    if cnt < 0:
+        cnt = 0
+    out = alloc_bytes(cnt + 1)
+    i = 0
+    while i < cnt:
+        byte_put(out, i, byte(s, start + i))
+        i += 1
+    byte_put(out, cnt, 0)
+    return out
+
+def csv_fields(line: str) -> int:
+    # 统计字段数（含空字段），引号内的逗号不算分隔符。
+    n = len(line)
+    cnt = 1
+    i = 0
+    while i < n:
+        if byte(line, i) == 34:
+            # 跳过引号内的内容（含转义双引号 ""）
+            i += 1
+            while i < n:
+                if byte(line, i) == 34:
+                    if i + 1 < n and byte(line, i + 1) == 34:
+                        i += 2
+                    else:
+                        i += 1
+                        break
+                else:
+                    i += 1
+        else:
+            if byte(line, i) == 44:
+                cnt += 1
+            i += 1
+    return cnt
+
+# 把 [st, en) 区间内的引号内容还原（"" -> "），返回新串（调用方 free_str）。
+def _csv_unquote(line: str, st: int, en: int) -> str:
+    out = alloc_bytes(en - st + 1)
+    o = 0
+    i = st
+    while i < en:
+        if byte(line, i) == 34 and i + 1 < en and byte(line, i + 1) == 34:
+            byte_put(out, o, 34)
+            o += 1
+            i += 2
+        else:
+            byte_put(out, o, byte(line, i))
+            o += 1
+            i += 1
+    byte_put(out, o, 0)
+    return out
+
+def csv_field(line: str, index: int) -> str:
+    # 取第 index 个字段（0-based），去外层引号、还原 "" 转义；越界或负下标返回空串。
+    # 0.1.13 修复：旧版按逗号裸切，引号内的逗号会把字段切碎（"a,\"b,c\",d" 的第 3 段
+    # 取成 c"）；负下标会退化成整行。现在与 csv_fields 共用同一套引号扫描规则。
+    if index < 0:
+        return ""
+    n = len(line)
+    cur = 0
+    i = 0
+    while i <= n:
+        if i < n and byte(line, i) == 34:
+            i += 1
+            st = i
+            while i < n:
+                if byte(line, i) == 34:
+                    if i + 1 < n and byte(line, i + 1) == 34:
+                        i += 2
+                    else:
+                        break
+                else:
+                    i += 1
+            en = i
+            if i < n:
+                i += 1
+            if cur == index:
+                return _csv_unquote(clone(line), st, en)
+            while i < n and byte(line, i) != 44:
+                i += 1
+            i += 1
+            cur += 1
+        else:
+            st = i
+            while i < n and byte(line, i) != 44:
+                i += 1
+            if cur == index:
+                return _csv_slice(clone(line), st, i - st)
+            i += 1
+            cur += 1
+    return ""
+
+def csv_has_quotes(line: str) -> int:
+    n = len(line)
+    i = 0
+    while i < n:
+        if byte(line, i) == 34:
+            return 1
+        i += 1
+    return 0
+
+# —— 0.1.13 新增：整行切分 / 转义 / 写出 ——
+
+# 把一行切成字段列表。返回 [str]（元素为动态串）。
+def csv_parse(line: str) -> [str]:
+    cnt = csv_fields(clone(line))
+    out: [str] = list_new(cnt)
+    i = 0
+    while i < cnt:
+        out[i] = csv_field(clone(line), i)
+        i += 1
+    return out
+
+# 转义单个字段：含逗号/引号/换行或首尾空格时加引号并把 `"` 写成 `""`。
+# 返回新串（调用方 free_str）。
+def csv_escape(field: str) -> str:
+    n = len(field)
+    need = false
+    i = 0
+    while i < n:
+        c = byte(field, i)
+        if c == 44 or c == 34 or c == 10 or c == 13:
+            need = true
+        i += 1
+    if n > 0:
+        if byte(field, 0) == 32 or byte(field, n - 1) == 32:
+            need = true
+    if need == false:
+        return _csv_slice(clone(field), 0, n)
+    out = alloc_bytes(n * 2 + 3)
+    o = 0
+    byte_put(out, o, 34)
+    o += 1
+    i = 0
+    while i < n:
+        c = byte(field, i)
+        if c == 34:
+            byte_put(out, o, 34)
+            o += 1
+        byte_put(out, o, c)
+        o += 1
+        i += 1
+    byte_put(out, o, 34)
+    o += 1
+    byte_put(out, o, 0)
+    return out
+
+# 把字段列表拼成一行 CSV（不含行尾换行）。返回新串（调用方 free_str）。
+def csv_row(fields: [str]) -> str:
+    n = len(fields)
+    if n == 0:
+        e = alloc_bytes(1)
+        byte_put(e, 0, 0)
+        return e
+    parts: [str] = list_new(n)
+    total = n - 1
+    i = 0
+    while i < n:
+        parts[i] = csv_escape(clone(fields[i]))
+        total += len(parts[i])
+        i += 1
+    out = alloc_bytes(total + 1)
+    o = 0
+    i = 0
+    while i < n:
+        if i > 0:
+            byte_put(out, o, 44)
+            o += 1
+        k = 0
+        m = len(parts[i])
+        while k < m:
+            byte_put(out, o, byte(parts[i], k))
+            o += 1
+            k += 1
+        free_str(parts[i])
+        i += 1
+    byte_put(out, o, 0)
+    return out

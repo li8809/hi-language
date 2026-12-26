@@ -1,0 +1,875 @@
+# Hi 标准库 —— json：轻量 JSON 字符串解析（用 Hi 语言编写）
+#
+# 面向配置文件/包清单场景的极简解析器，不是完整 JSON 实现：
+#   * 支持顶层对象的字符串值：{"name": "hi", "version": "1.0.0"}
+#   * 支持按 key 取值、统计键数、判断键存在
+#   * 不解析嵌套对象/数组/数字类型（这些当作原始文本返回）
+# 所有返回串为新分配串，调用方负责 free_str()。
+
+# 跳过空白与一个冒号，返回 value 起始下标；失败返回 -1
+def _json_after_colon(s: str, i: int, n: int) -> int:
+    while i < n:
+        c = byte(s, i)
+        if c == 32 or c == 9 or c == 10 or c == 13:
+            i += 1
+        else:
+            break
+    if i < n and byte(s, i) == 58:
+        i += 1
+        while i < n:
+            c = byte(s, i)
+            if c == 32 or c == 9 or c == 10 or c == 13:
+                i += 1
+            else:
+                break
+        return i
+    return -1
+
+# 查找 key 在 s 中首次出现的位置（带引号完整匹配），未找到返回 -1
+def _json_find_key(s: str, key: str) -> int:
+    n = len(s)
+    m = len(key)
+    i = 0
+    while i < n:
+        if byte(s, i) == 34:
+            if i + 1 + m <= n:
+                matched = true
+                j = 0
+                while j < m:
+                    if byte(s, i + 1 + j) != byte(key, j):
+                        matched = false
+                        j = m
+                    else:
+                        j += 1
+                if matched == true and i + 1 + m < n:
+                    if byte(s, i + 1 + m) == 34:
+                        return i + 1
+            # 跳过整个字符串
+            i += 1
+            while i < n and byte(s, i) != 34:
+                if byte(s, i) == 92:
+                    i += 1
+                i += 1
+        i += 1
+    return -1
+
+# 取顶层 key 对应的字符串值，未找到返回空串。返回新分配串需 free_str。
+# 例：json_get("{\"a\": \"x\"}", "a") -> "x"
+def json_get(s: str, key: str) -> str:
+    kp = _json_find_key(clone(s), clone(key))
+    if kp < 0:
+        out = alloc_bytes(1)
+        byte_put(out, 0, 0)
+        return out
+    n = len(s)
+    v = _json_after_colon(clone(s), kp + len(key) + 1, n)
+    if v < 0:
+        out = alloc_bytes(1)
+        byte_put(out, 0, 0)
+        return out
+    if v >= n or byte(s, v) != 34:
+        # 非字符串值：返回到逗号/}/空白为止的原始文本
+        end = v
+        while end < n:
+            c = byte(s, end)
+            if c == 44 or c == 125 or c == 32 or c == 10 or c == 9 or c == 13:
+                break
+            end += 1
+        count = end - v
+        out = alloc_bytes(count + 1)
+        j = 0
+        while j < count:
+            byte_put(out, j, byte(s, v + j))
+            j += 1
+        byte_put(out, count, 0)
+        return out
+    # 字符串值：v 指向左引号
+    start = v + 1
+    end = start
+    while end < n:
+        c = byte(s, end)
+        if c == 34:
+            break
+        if c == 92:
+            end += 1
+        end += 1
+    count = end - start
+    out = alloc_bytes(count + 1)
+    j = 0
+    while j < count:
+        byte_put(out, j, byte(s, start + j))
+        j += 1
+    byte_put(out, count, 0)
+    return out
+
+# 判断顶层是否存在 key
+def json_has(s: str, key: str) -> bool:
+    return _json_find_key(clone(s), clone(key)) >= 0
+
+# 统计顶层字符串键的数量（按引号配对粗略计数，除以 2 得到键值对数）
+def json_count(s: str) -> int:
+    n = len(s)
+    pairs = 0
+    i = 0
+    while i < n:
+        if byte(s, i) == 34:
+            pairs += 1
+            i += 1
+            while i < n and byte(s, i) != 34:
+                if byte(s, i) == 92:
+                    i += 1
+                i += 1
+        i += 1
+    if pairs % 2 == 1:
+        return pairs / 2 + 1
+    return pairs / 2
+
+# —— v1.4 增强：标量类型、数组、转义 ——
+
+# 读取 4 位十六进制（\uXXXX 的 XXXX）；非法返回 -1。
+def _j_hex4(s: str, i: int) -> int:
+    if i + 4 > len(s):
+        return -1
+    v = 0
+    k = 0
+    while k < 4:
+        c = byte(s, i + k)
+        d = -1
+        if c >= 48 and c <= 57:
+            d = c - 48
+        if c >= 97 and c <= 102:
+            d = c - 87
+        if c >= 65 and c <= 70:
+            d = c - 55
+        if d < 0:
+            return -1
+        v = v * 16 + d
+        k += 1
+    return v
+
+# 把码点按 UTF-8 写入 out 的 o 处，返回新的 o。
+def _j_utf8_put(out: str, o: int, cp: int) -> int:
+    if cp < 128:
+        byte_put(out, o, cp)
+        return o + 1
+    if cp < 2048:
+        byte_put(out, o, 192 + cp / 64)
+        byte_put(out, o + 1, 128 + cp % 64)
+        return o + 2
+    if cp < 65536:
+        byte_put(out, o, 224 + cp / 4096)
+        byte_put(out, o + 1, 128 + (cp / 64) % 64)
+        byte_put(out, o + 2, 128 + cp % 64)
+        return o + 3
+    byte_put(out, o, 240 + cp / 262144)
+    byte_put(out, o + 1, 128 + (cp / 4096) % 64)
+    byte_put(out, o + 2, 128 + (cp / 64) % 64)
+    byte_put(out, o + 3, 128 + cp % 64)
+    return o + 4
+
+# 把 JSON 转义序列还原为原字符（\" \\ \/ \n \t \r \b \f \uXXXX，含 UTF-16 代理对）。
+# 0.1.13：补齐 \uXXXX（BMP 与代理对都按 UTF-8 输出）。返回新分配串需 free_str。
+def json_unescape(s: str) -> str:
+    n = len(s)
+    out = alloc_bytes(n * 2 + 8)
+    o = 0
+    i = 0
+    while i < n:
+        c = byte(s, i)
+        if c == 92 and i + 1 < n:
+            e = byte(s, i + 1)
+            if e == 117:
+                cp = _j_hex4(clone(s), i + 2)
+                if cp >= 0:
+                    i += 6
+                    lo = -1
+                    if cp >= 55296 and cp <= 56319 and i + 5 < n:
+                        if byte(s, i) == 92 and byte(s, i + 1) == 117:
+                            lo = _j_hex4(clone(s), i + 2)
+                    if lo >= 56320 and lo <= 57343:
+                        cp = 65536 + (cp - 55296) * 1024 + (lo - 56320)
+                        i += 6
+                    o = _j_utf8_put(out, o, cp)
+                else:
+                    byte_put(out, o, c)
+                    o += 1
+                    i += 1
+            else:
+                if e == 110:
+                    byte_put(out, o, 10)
+                if e == 116:
+                    byte_put(out, o, 9)
+                if e == 114:
+                    byte_put(out, o, 13)
+                if e == 98:
+                    byte_put(out, o, 8)
+                if e == 102:
+                    byte_put(out, o, 12)
+                if e != 110 and e != 116 and e != 114 and e != 98 and e != 102:
+                    byte_put(out, o, e)
+                o += 1
+                i += 2
+        else:
+            byte_put(out, o, c)
+            o += 1
+            i += 1
+    byte_put(out, o, 0)
+    return out
+
+# 找顶层 key 的 value 起点（跳空白+冒号+空白），未找到返回 -1。
+def _j_value_pos(s: str, key: str) -> int:
+    kp = _json_find_key(clone(s), clone(key))
+    if kp < 0:
+        return -1
+    n = len(s)
+    v = _json_after_colon(clone(s), kp + len(key) + 1, n)
+    return v
+
+# 取顶层 key 的整数值；非整数或未找到返回 0。
+def json_get_int(s: str, key: str) -> int:
+    v = _j_value_pos(clone(s), clone(key))
+    if v < 0:
+        return 0
+    n = len(s)
+    skip = 0
+    if v < n and byte(s, v) == 45:     # '-'
+        skip = 1
+    acc = 0
+    i = v + skip
+    while i < n:
+        c = byte(s, i)
+        if c < 48 or c > 57:
+            break
+        acc = acc * 10 + (c - 48)
+        i += 1
+    if skip == 1:
+        return 0 - acc
+    return acc
+
+# 取顶层 key 的布尔值；true->true，其余->false。
+def json_get_bool(s: str, key: str) -> bool:
+    v = _j_value_pos(clone(s), clone(key))
+    if v < 0 or v + 4 > len(s):
+        return false
+    if byte(s, v) == 116 and byte(s, v + 1) == 114 and byte(s, v + 2) == 117 and byte(s, v + 3) == 101:
+        return true
+    return false
+
+# 取顶层 key 的字符串值并还原转义；未找到返回空串。返回新分配串需 free_str。
+def json_get_str(s: str, key: str) -> str:
+    raw = json_get(clone(s), clone(key))
+    # 无论是否为空，都基于 raw 生成一个新串返回，再把 raw 释放。
+    # 不用提前 return raw，避免 borrowck 认为 raw 在分支中已被移动。
+    raw_copy = clone(raw)
+    out = json_unescape(raw_copy)
+    free_str(raw)
+    return out
+
+# 取顶层 key 数组的 [vs, ve) 下标（方括号内容区间），未找到返回 [-1,-1] 语义：vs<0。
+# 只返回起点；终点由调用方找 ']'。
+def _j_array_start(s: str, key: str) -> int:
+    v = _j_value_pos(clone(s), clone(key))
+    if v < 0:
+        return -1
+    n = len(s)
+    i = v
+    while i < n:
+        if byte(s, i) == 91:          # '['
+            return i + 1
+        if byte(s, i) == 34 or byte(s, i) == 125 or byte(s, i) == 44:
+            return -1
+        i += 1
+    return -1
+
+# 统计顶层 key 数组中字符串元素个数。
+def json_array_len(s: str, key: str) -> int:
+    vs = _j_array_start(clone(s), clone(key))
+    if vs < 0:
+        return 0
+    n = len(s)
+    cnt = 0
+    i = vs
+    while i < n and byte(s, i) != 93:  # ']'
+        if byte(s, i) == 34:
+            cnt += 1
+            i += 1
+            while i < n and byte(s, i) != 34:
+                if byte(s, i) == 92:
+                    i += 1
+                i += 1
+        i += 1
+    return cnt
+
+# 取顶层 key 数组第 idx 个字符串元素（还原转义），越界返回空串。返回新分配串需 free_str。
+def json_array_get(s: str, key: str, idx: int) -> str:
+    vs = _j_array_start(clone(s), clone(key))
+    if vs < 0 or idx < 0:
+        return _j_empty_v14()
+    n = len(s)
+    cur = 0
+    i = vs
+    while i < n and byte(s, i) != 93:
+        if byte(s, i) == 34:
+            st = i + 1
+            e = st
+            while e < n and byte(s, e) != 34:
+                if byte(s, e) == 92:
+                    e += 1
+                e += 1
+            if cur == idx:
+                raw = _m_slice_v14(clone(s), st, e)
+                out = json_unescape(clone(raw))
+                free_str(raw)
+                return out
+            cur += 1
+            i = e + 1
+        else:
+            i += 1
+    return _j_empty_v14()
+
+def _j_empty_v14() -> str:
+    s = alloc_bytes(1)
+    byte_put(s, 0, 0)
+    return s
+
+def _m_slice_v14(s: str, start: int, end: int) -> str:
+    cnt = end - start
+    if cnt < 0:
+        cnt = 0
+    out = alloc_bytes(cnt + 1)
+    j = 0
+    while j < cnt:
+        byte_put(out, j, byte(s, start + j))
+        j += 1
+    byte_put(out, cnt, 0)
+    return out
+
+# —— v0.1.7：序列化（写出 JSON）与嵌套路径读取 ——
+
+# 转义为 JSON 字符串内容（不加外层引号）：" \ \n \t \r。
+# 返回新分配串，调用方负责 free_str()。
+def json_escape(s: str) -> str:
+    n = len(s)
+    out = alloc_bytes(n * 2 + 2)
+    o = 0
+    i = 0
+    while i < n:
+        c = byte(s, i)
+        if c == 34:
+            byte_put(out, o, 92)
+            o += 1
+            byte_put(out, o, 34)
+        else:
+            if c == 92:
+                byte_put(out, o, 92)
+                o += 1
+                byte_put(out, o, 92)
+            else:
+                if c == 10:
+                    byte_put(out, o, 92)
+                    o += 1
+                    byte_put(out, o, 110)
+                else:
+                    if c == 9:
+                        byte_put(out, o, 92)
+                        o += 1
+                        byte_put(out, o, 116)
+                    else:
+                        if c == 13:
+                            byte_put(out, o, 92)
+                            o += 1
+                            byte_put(out, o, 114)
+                        else:
+                            byte_put(out, o, c)
+        o += 1
+        i += 1
+    byte_put(out, o, 0)
+    return out
+
+# 生成带引号的 JSON 字符串字面量："abc" -> "\"abc\""。返回新分配串需 free_str。
+def json_quote(s: str) -> str:
+    e = json_escape(clone(s))
+    out = concat("\"", clone(e))
+    free_str(e)
+    out2 = concat(clone(out), "\"")
+    free_str(out)
+    return out2
+
+# 整数 -> JSON 数字文本（等价 i2s，命名对齐序列化 API）。
+def json_num(n: int) -> str:
+    return i2s(n)
+
+# 布尔 -> JSON 文本。
+def json_true_false(b: bool) -> str:
+    if b == true:
+        return "true"
+    return "false"
+
+# JSON 空值字面量。
+def json_null() -> str:
+    return "null"
+
+# 由已格式化的元素文本拼成 JSON 数组：[e1,e2,...]。
+# 元素需由调用方预先格式化（字符串用 json_quote、数字用 json_num）。
+def json_array(items: [str]) -> str:
+    n = len(items)
+    total = 2
+    i = 0
+    while i < n:
+        total += len(items[i]) + 1
+        i += 1
+    out = alloc_bytes(total + 2)
+    o = 0
+    byte_put(out, o, 91)
+    o += 1
+    i = 0
+    while i < n:
+        if i > 0:
+            byte_put(out, o, 44)
+            o += 1
+        n0 = len(items[i])
+        e = _m_slice_v14(clone(items[i]), 0, n0)
+        k = 0
+        while k < len(e):
+            byte_put(out, o, byte(e, k))
+            o += 1
+            k += 1
+        free_str(e)
+        i += 1
+    byte_put(out, o, 93)
+    o += 1
+    byte_put(out, o, 0)
+    return out
+
+# 由扁平的 [k1,v1,k2,v2,...] 拼成 JSON 对象 {"k1":v1,...}。
+# key 自动加引号并转义，value 原样写入（调用方用 json_quote/json_num 预格式化）。
+def json_object(kvs: [str]) -> str:
+    n = len(kvs)
+    total = 2
+    i = 0
+    while i < n:
+        total += len(kvs[i]) * 2 + 8
+        i += 1
+    out = alloc_bytes(total + 2)
+    o = 0
+    byte_put(out, o, 123)
+    o += 1
+    i = 0
+    while i + 1 < n:
+        if i > 0:
+            byte_put(out, o, 44)
+            o += 1
+        nk = len(kvs[i])
+        kraw = _m_slice_v14(clone(kvs[i]), 0, nk)
+        ke = json_escape(clone(kraw))
+        free_str(kraw)
+        byte_put(out, o, 34)
+        o += 1
+        k = 0
+        while k < len(ke):
+            byte_put(out, o, byte(ke, k))
+            o += 1
+            k += 1
+        free_str(ke)
+        byte_put(out, o, 34)
+        o += 1
+        byte_put(out, o, 58)
+        o += 1
+        nv = len(kvs[i + 1])
+        v = _m_slice_v14(clone(kvs[i + 1]), 0, nv)
+        k = 0
+        while k < len(v):
+            byte_put(out, o, byte(v, k))
+            o += 1
+            k += 1
+        free_str(v)
+        i += 2
+    byte_put(out, o, 125)
+    o += 1
+    byte_put(out, o, 0)
+    return out
+
+# 取 key 对应值的原始文本（字符串含引号、对象/数组含括号、标量原样）。
+# 返回新分配串需 free_str；未找到返回空串。
+def _json_value_raw(s: str, key: str) -> str:
+    kp = _json_find_key(clone(s), clone(key))
+    if kp < 0:
+        return _j_empty_v14()
+    n = len(s)
+    v = _json_after_colon(clone(s), kp + len(key) + 1, n)
+    if v < 0 or v >= n:
+        return _j_empty_v14()
+    c = byte(s, v)
+    if c == 34:
+        e = v + 1
+        done = 0
+        while e < n and done == 0:
+            if byte(s, e) == 92:
+                e += 1
+            else:
+                if byte(s, e) == 34:
+                    done = 1
+            e += 1
+        return _m_slice_v14(clone(s), v, e)
+    if c == 123 or c == 91:
+        openc = c
+        closec = 125
+        if openc == 91:
+            closec = 93
+        depth = 0
+        e = v
+        inq = 0
+        done = 0
+        while e < n and done == 0:
+            cc = byte(s, e)
+            if inq == 1:
+                if cc == 92:
+                    e += 1
+                else:
+                    if cc == 34:
+                        inq = 0
+            else:
+                if cc == 34:
+                    inq = 1
+                else:
+                    if cc == openc:
+                        depth += 1
+                    else:
+                        if cc == closec:
+                            depth -= 1
+                            if depth == 0:
+                                e += 1
+                                done = 1
+            e += 1
+        return _m_slice_v14(clone(s), v, e)
+    e = v
+    while e < n:
+        cc = byte(s, e)
+        if cc == 44 or cc == 125 or cc == 93 or cc == 32 or cc == 10 or cc == 9 or cc == 13:
+            break
+        e += 1
+    return _m_slice_v14(clone(s), v, e)
+
+# 在数组原文里取第 idx 个元素的原始文本。返回新分配串需 free_str。
+def _json_index_raw(a: str, idx: int) -> str:
+    n = len(a)
+    i = 0
+    while i < n and byte(a, i) != 91:
+        i += 1
+    i += 1
+    cur = 0
+    found = 0
+    res = ""
+    while i < n and found == 0:
+        c = byte(a, i)
+        if c == 32 or c == 44 or c == 10 or c == 9 or c == 13:
+            i += 1
+        else:
+            if c == 93:
+                found = 2
+            else:
+                st = i
+                if c == 34:
+                    i += 1
+                    done = 0
+                    while i < n and done == 0:
+                        if byte(a, i) == 92:
+                            i += 1
+                        else:
+                            if byte(a, i) == 34:
+                                done = 1
+                        i += 1
+                else:
+                    if c == 123 or c == 91:
+                        openc = c
+                        closec = 125
+                        if openc == 91:
+                            closec = 93
+                        depth = 0
+                        inq = 0
+                        done = 0
+                        while i < n and done == 0:
+                            cc = byte(a, i)
+                            if inq == 1:
+                                if cc == 92:
+                                    i += 1
+                                else:
+                                    if cc == 34:
+                                        inq = 0
+                            else:
+                                if cc == 34:
+                                    inq = 1
+                                else:
+                                    if cc == openc:
+                                        depth += 1
+                                    else:
+                                        if cc == closec:
+                                            depth -= 1
+                                            if depth == 0:
+                                                i += 1
+                                                done = 1
+                            i += 1
+                    else:
+                        while i < n:
+                            cc = byte(a, i)
+                            if cc == 44 or cc == 93 or cc == 32 or cc == 10 or cc == 9 or cc == 13:
+                                    break
+                            i += 1
+                if cur == idx:
+                    res = _m_slice_v14(clone(a), st, i)
+                    found = 1
+                cur += 1
+    if found == 0:
+        return _j_empty_v14()
+    return res
+
+# 按路径取嵌套值，返回原始文本（字符串含引号）。
+# 路径语法：a.b[0].c —— 点分 key，方括号取数组下标。
+# 例：json_path("{\"a\":{\"b\":[1,2]}}", "a.b[1]") -> "2"
+def json_path(s: str, path: str) -> str:
+    # 用 _m_slice 复制而非 clone：hi 的 clone 对字符串字面量可能返回静态指针，
+    # 后续 free_str 会释放只读区导致 abort。
+    cur = _m_slice_v14(clone(s), 0, len(s))
+    pn = len(path)
+    i = 0
+    while i < pn:
+        c = byte(path, i)
+        if c == 46:
+            i += 1
+        else:
+            if c == 91:
+                j = i + 1
+                acc = 0
+                while j < pn and byte(path, j) != 93:
+                    acc = acc * 10 + (byte(path, j) - 48)
+                    j += 1
+                i = j + 1
+                nxt = _json_index_raw(clone(cur), acc)
+                free_str(cur)
+                cur = nxt
+            else:
+                j = i
+                while j < pn:
+                    cc = byte(path, j)
+                    if cc == 46 or cc == 91:
+                        break
+                    j += 1
+                key = _m_slice_v14(clone(path), i, j)
+                nxt = _json_value_raw(clone(cur), clone(key))
+                free_str(key)
+                free_str(cur)
+                cur = nxt
+                i = j
+    return cur
+
+# 按路径取字符串值（去掉引号并还原转义）。返回新分配串需 free_str。
+def json_path_str(s: str, path: str) -> str:
+    raw = json_path(clone(s), clone(path))
+    n = len(raw)
+    if n >= 2:
+        if byte(raw, 0) == 34 and byte(raw, n - 1) == 34:
+            inner = _m_slice_v14(clone(raw), 1, n - 1)
+            out = json_unescape(clone(inner))
+            free_str(inner)
+            free_str(raw)
+            return out
+    return raw
+
+# —— 0.1.13 新增：浮点取值 / 类型探测 / 合法性 / 美化输出 ——
+
+# 取顶层 key 的浮点值（支持小数与 1e3 / 1.5E-2 指数形式）；未找到或非数字返回 0.0。
+def json_get_float(s: str, key: str) -> float:
+    v = _j_value_pos(clone(s), clone(key))
+    if v < 0:
+        return 0.0
+    n = len(s)
+    i = v
+    neg = false
+    if i < n and byte(s, i) == 45:
+        neg = true
+        i += 1
+    m = 0.0
+    while i < n:
+        c = byte(s, i)
+        if c >= 48 and c <= 57:
+            m = m * 10.0 + f64(c - 48)
+            i += 1
+        else:
+            break
+    if i < n and byte(s, i) == 46:
+        i += 1
+        scale = 0.1
+        while i < n:
+            c = byte(s, i)
+            if c >= 48 and c <= 57:
+                m = m + f64(c - 48) * scale
+                scale = scale * 0.1
+                i += 1
+            else:
+                break
+    if i < n and (byte(s, i) == 101 or byte(s, i) == 69):
+        i += 1
+        eneg = false
+        if i < n and (byte(s, i) == 43 or byte(s, i) == 45):
+            if byte(s, i) == 45:
+                eneg = true
+            i += 1
+        ex = 0
+        while i < n:
+            c = byte(s, i)
+            if c >= 48 and c <= 57:
+                ex = ex * 10 + (c - 48)
+                i += 1
+            else:
+                break
+        k = 0
+        while k < ex:
+            if eneg == true:
+                m = m / 10.0
+            else:
+                m = m * 10.0
+            k += 1
+    if neg == true:
+        return 0.0 - m
+    return m
+
+# 顶层 key 的值类型：string / number / bool / null / object / array；未找到返回 missing。
+def json_type_of(s: str, key: str) -> str:
+    v = _j_value_pos(clone(s), clone(key))
+    if v < 0:
+        return "missing"
+    if v >= len(s):
+        return "missing"
+    c = byte(s, v)
+    if c == 34:
+        return "string"
+    if c == 123:
+        return "object"
+    if c == 91:
+        return "array"
+    if c == 116 or c == 102:
+        return "bool"
+    if c == 110:
+        return "null"
+    return "number"
+
+# 粗略合法性检查：引号闭合、转义不悬空、(){}[] 配平（不做完整语法校验）。
+def json_valid(s: str) -> bool:
+    n = len(s)
+    depth = 0
+    inq = false
+    i = 0
+    while i < n:
+        c = byte(s, i)
+        if inq == true:
+            if c == 92:
+                i += 1
+            else:
+                if c == 34:
+                    inq = false
+        else:
+            if c == 34:
+                inq = true
+            if c == 123 or c == 91:
+                depth += 1
+            if c == 125 or c == 93:
+                depth -= 1
+                if depth < 0:
+                    return false
+        i += 1
+    if inq == true:
+        return false
+    return depth == 0
+
+# 缩进助手：写入换行 + depth*indent 个空格，返回新的 o。
+def _jp_nl(out: str, o: int, depth: int, indent: int) -> int:
+    byte_put(out, o, 10)
+    o += 1
+    k = 0
+    while k < depth * indent:
+        byte_put(out, o, 32)
+        o += 1
+        k += 1
+    return o
+
+# 美化输出：按 indent 个空格缩进，冒号后补空格，去掉多余空白。返回新串需 free_str。
+# 例：json_pretty("{\"a\":[1,2]}", 2) -> "{\n  \"a\": [\n    1,\n    2\n  ]\n}"
+def json_pretty(s: str, indent: int) -> str:
+    n = len(s)
+    out = alloc_bytes(n * (indent + 2) + 32)
+    o = 0
+    depth = 0
+    inq = false
+    i = 0
+    while i < n:
+        c = byte(s, i)
+        if inq == true:
+            byte_put(out, o, c)
+            o += 1
+            if c == 92:
+                if i + 1 < n:
+                    i += 1
+                    byte_put(out, o, byte(s, i))
+                    o += 1
+            else:
+                if c == 34:
+                    inq = false
+            i += 1
+        else:
+            if c == 34:
+                inq = true
+                byte_put(out, o, c)
+                o += 1
+                i += 1
+            else:
+                if c == 32 or c == 9 or c == 10 or c == 13:
+                    i += 1
+                else:
+                    if c == 123 or c == 91:
+                        byte_put(out, o, c)
+                        o += 1
+                        j = i + 1
+                        while j < n and (byte(s, j) == 32 or byte(s, j) == 9 or byte(s, j) == 10 or byte(s, j) == 13):
+                            j += 1
+                        empty = false
+                        if j < n:
+                            nj = byte(s, j)
+                            if c == 123 and nj == 125:
+                                empty = true
+                            if c == 91 and nj == 93:
+                                empty = true
+                        if empty == false:
+                            depth += 1
+                            o = _jp_nl(out, o, depth, indent)
+                        i += 1
+                    else:
+                        if c == 125 or c == 93:
+                            depth -= 1
+                            if depth < 0:
+                                depth = 0
+                            if o > 0:
+                                prev = byte(out, o - 1)
+                                if prev != 123 and prev != 91 and prev != 10:
+                                    o = _jp_nl(out, o, depth, indent)
+                            byte_put(out, o, c)
+                            o += 1
+                            i += 1
+                        else:
+                            if c == 44:
+                                byte_put(out, o, c)
+                                o += 1
+                                o = _jp_nl(out, o, depth, indent)
+                                i += 1
+                            else:
+                                if c == 58:
+                                    byte_put(out, o, c)
+                                    o += 1
+                                    byte_put(out, o, 32)
+                                    o += 1
+                                    i += 1
+                                else:
+                                    byte_put(out, o, c)
+                                    o += 1
+                                    i += 1
+    byte_put(out, o, 0)
+    return out

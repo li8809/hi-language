@@ -1,0 +1,163 @@
+# Hi 标准库 —— format：整数与常见数值的文本格式化（用 Hi 语言编写，自包含）
+#
+# 只做整数/千分位/百分比/字节数，纯整数运算（Hi 暂不支持 float→int 转换，
+# 因此不提供小数位格式化）。返回串均为新分配串，调用方负责 free_str()。
+
+# 左侧补零到 width
+def fmt_zeropad(n: int, width: int) -> str:
+    neg = 0
+    x = n
+    if x < 0:
+        neg = 1
+        x = -x
+    s = i2s(x)
+    need = width - len(s)
+    if neg == 1:
+        need -= 1
+    if need <= 0:
+        if neg == 1:
+            a = concat("-", clone(s))
+            free_str(s)
+            return a
+        return clone(s)
+    out = alloc_bytes(width + 2)
+    o = 0
+    if neg == 1:
+        byte_put(out, o, 45)
+        o += 1
+    k = 0
+    while k < need:
+        byte_put(out, o, 48)
+        o += 1
+        k += 1
+    j = 0
+    while j < len(s):
+        byte_put(out, o, byte(s, j))
+        o += 1
+        j += 1
+    byte_put(out, o, 0)
+    return out
+
+# 左侧补空格到 width（右对齐）
+def fmt_spacepad(n: int, width: int) -> str:
+    s = i2s(n)
+    need = width - len(s)
+    if need <= 0:
+        return clone(s)
+    out = alloc_bytes(width + 1)
+    k = 0
+    while k < need:
+        byte_put(out, k, 32)
+        k += 1
+    j = 0
+    while j < len(s):
+        byte_put(out, need + j, byte(s, j))
+        j += 1
+    byte_put(out, width, 0)
+    return out
+
+# 千分位：1234567 -> "1,234,567"
+def fmt_thousands(n: int) -> str:
+    neg = 0
+    x = n
+    if x < 0:
+        neg = 1
+        x = -x
+    s = i2s(x)
+    ln = len(s)
+    groups = (ln + 2) / 3
+    total = ln + groups - 1
+    if neg == 1:
+        total += 1
+    out = alloc_bytes(total + 1)
+    o = 0
+    if neg == 1:
+        byte_put(out, o, 45)
+        o += 1
+    i = 0
+    while i < ln:
+        if i > 0:
+            if (ln - i) % 3 == 0:
+                byte_put(out, o, 44)
+                o += 1
+        byte_put(out, o, byte(s, i))
+        o += 1
+        i += 1
+    byte_put(out, o, 0)
+    return out
+
+# 百分比，保留一位小数：part/total -> "12.5%"；total<=0 返回 "0%"
+def fmt_percent(part: int, total: int) -> str:
+    if total <= 0:
+        return "0%"
+    p10 = (part * 1000) / total
+    whole = p10 / 10
+    frac = p10 % 10
+    ws = i2s(whole)
+    if frac == 0:
+        a = concat(ws, "%")
+        free_str(ws)
+        return a
+    fs = i2s(frac)
+    a = concat(ws, ".")
+    free_str(ws)
+    b = concat(a, fs)
+    free_str(a)
+    free_str(fs)
+    c = concat(b, "%")
+    free_str(b)
+    return c
+
+# 字节数的可读表示：512 B / 1.5 KB / 2.0 MB / 3.1 GB
+def fmt_bytes(n: int) -> str:
+    if n < 1024:
+        a = i2s(n)
+        b = concat(a, " B")
+        free_str(a)
+        return b
+    v10 = 0
+    unit = "KB"
+    if n < 1048576:
+        v10 = (n * 10 + 512) / 1024
+        unit = "KB"
+    else:
+        if n < 1073741824:
+            v10 = (n * 10 + 524288) / 1048576
+            unit = "MB"
+        else:
+            v10 = (n * 10 + 536870912) / 1073741824
+            unit = "GB"
+    whole = v10 / 10
+    frac = v10 % 10
+    ws = i2s(whole)
+    fs = i2s(frac)
+    a = concat(ws, ".")
+    free_str(ws)
+    b = concat(a, fs)
+    free_str(a)
+    free_str(fs)
+    c = concat(b, " ")
+    free_str(b)
+    return concat(c, clone(unit))
+
+# 布尔转 "true"/"false"（与 convert 模块一致，便于不引入依赖）
+def fmt_bool(b: bool) -> str:
+    if b:
+        return "true"
+    return "false"
+
+# 把字符串右侧补空格到 width（左对齐）
+def fmt_rightpad(s: str, width: int) -> str:
+    n = len(s)
+    if width <= n:
+        return clone(s)
+    out = alloc_bytes(width + 1)
+    i = 0
+    while i < n:
+        byte_put(out, i, byte(s, i))
+        i += 1
+    while i < width:
+        byte_put(out, i, 32)
+        i += 1
+    byte_put(out, width, 0)
+    return out

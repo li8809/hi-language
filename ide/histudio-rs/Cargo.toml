@@ -1,0 +1,13 @@
+[package]
+name = "histudio"
+version = "0.1.6"
+edition = "2021"
+description = "Hi 语言桌面 IDE · Rust 原生 · VS Code 风格布局"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+eframe = "0.31"
+egui = "0.31"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rfd = "0.15"

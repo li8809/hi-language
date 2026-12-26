@@ -1,0 +1,39 @@
+# Hi 标准库 —— clock：真实系统时间与熵源（0.1.3 新增）
+#
+# 与 time.hi（纯 epoch 换算）不同，本模块通过 extern 声明调用 C 标准库，
+# 提供**真实**的 Unix 时间戳与可用于播种 PRNG 的系统熵种子。
+#
+# 用法约束：
+#   - extern 声明写在模块内即可：hic 本体在 use 全展开之后统一登记 extern（0.1.5 起），
+#     hi 编译器同样支持模块内 extern，两端均已实测。
+#   - 链接需 libc 的 time/getpid/clock（默认链接参数已含，无需额外配置）。
+#   - 本模块函数返回真实运行时值，两端不会逐字相同（时间/进程号不同），
+#     因此不纳入「纯函数双端逐字一致」验证矩阵；用断言型测试验证有效性。
+#   - Windows 下 clock/getpid 符号存在，但取值语义与 Linux 不同，属预期差异。
+
+extern "time" c_time(p: ptr) -> int
+extern "getpid" c_getpid() -> int
+extern "clock" c_clock() -> int
+
+# 真实 Unix 时间戳（秒，epoch）。传入 0 作为 NULL 指针给 time()。
+def now_epoch() -> int:
+    return c_time(0)
+
+# 系统熵种子：混合 time / pid / 处理器时钟，给 random 模块的 rng_next 播种。
+# 同一进程内多次调用因 clock 变化而不同；跨进程因 pid 不同而不同。
+def entropy_seed() -> int:
+    a = c_time(0)
+    b = c_getpid()
+    c = c_clock()
+    s = a ^ (b * 65536)
+    s = s ^ c
+    s = s & 4294967295
+    return s
+
+# 真实时间的 HHMMSS 编码（本地由 epoch 换算，按 UTC 小时；时区处理由调用方决定）。
+def now_hms() -> int:
+    secs = c_time(0)
+    h = (secs / 3600) % 24
+    m = (secs / 60) % 60
+    s = secs % 60
+    return h * 10000 + m * 100 + s

@@ -1,0 +1,131 @@
+# Hi 标准库 —— deque：定容环形双端队列（对照 Python collections.deque / Go 容器队列，O(1) 首尾操作）
+#
+# 存储布局（[int] 原地修改，调用方写 q = deque_push_back(q, v) 或直接用原引用均可）：
+#   q[0] = head（队首元素在物理槽位中的下标）
+#   q[1] = count（当前元素个数）
+#   q[2] = cap（物理容量）
+#   q[3 .. 3+cap) = 环形槽位
+# 队列满时 push 不修改队列；pop 空队列返回 0（需要区分空与 0 请先调 deque_len 或 deque_is_empty）。
+# 元素为 int（指针地址或整数标识亦可承载）。
+
+# 新建容量为 cap 的空双端队列（cap < 1 时按 1 处理）
+def deque_new(cap: int) -> [int]:
+    c = cap
+    if c < 1:
+        c = 1
+    q: [int] = list_new(c + 3)
+    q[0] = 0
+    q[1] = 0
+    q[2] = c
+    return q
+
+# 由 [int] 建队列（先入队序列，xs[0] 为队首；容量取 len(xs) 至少为 1）
+def deque_from(xs: [int]) -> [int]:
+    n = len(xs)
+    q = deque_new(n)
+    i = 0
+    while i < n:
+        pushed = deque_push_back(q, xs[i])
+        i += 1
+    return q
+
+def deque_len(q: [int]) -> int:
+    if len(q) < 3:
+        return 0
+    return q[1]
+
+def deque_cap(q: [int]) -> int:
+    if len(q) < 3:
+        return 0
+    return q[2]
+
+def deque_is_empty(q: [int]) -> bool:
+    return deque_len(q) == 0
+
+def deque_is_full(q: [int]) -> bool:
+    if len(q) < 3:
+        return true
+    return q[1] >= q[2]
+
+# 队尾入队，成功返回 true，队满返回 false（队列内容不变）
+def deque_push_back(q: [int], v: int) -> bool:
+    if len(q) < 3:
+        return false
+    cap = q[2]
+    cnt = q[1]
+    if cnt >= cap:
+        return false
+    p = (q[0] + cnt) % cap
+    q[3 + p] = v
+    q[1] = cnt + 1
+    return true
+
+# 队首入队（往队首前插），成功返回 true
+def deque_push_front(q: [int], v: int) -> bool:
+    if len(q) < 3:
+        return false
+    cap = q[2]
+    cnt = q[1]
+    if cnt >= cap:
+        return false
+    h = (q[0] + cap - 1) % cap
+    q[0] = h
+    q[3 + h] = v
+    q[1] = cnt + 1
+    return true
+
+# 弹出队首并返回其值（空队列返回 0）
+def deque_pop_front(q: [int]) -> int:
+    if deque_is_empty(q):
+        return 0
+    cap = q[2]
+    v = q[3 + q[0]]
+    q[0] = (q[0] + 1) % cap
+    q[1] = q[1] - 1
+    return v
+
+# 弹出队尾并返回其值（空队列返回 0）
+def deque_pop_back(q: [int]) -> int:
+    if deque_is_empty(q):
+        return 0
+    cap = q[2]
+    cnt = q[1]
+    p = (q[0] + cnt - 1) % cap
+    v = q[3 + p]
+    q[1] = cnt - 1
+    return v
+
+# 查看队首元素（不移除，空队列返回 0）
+def deque_peek_front(q: [int]) -> int:
+    if deque_is_empty(q):
+        return 0
+    return q[3 + q[0]]
+
+# 查看队尾元素（不移除，空队列返回 0）
+def deque_peek_back(q: [int]) -> int:
+    if deque_is_empty(q):
+        return 0
+    cap = q[2]
+    p = (q[0] + q[1] - 1) % cap
+    return q[3 + p]
+
+# 清空队列（保留容量）
+def deque_clear(q: [int]) -> bool:
+    if len(q) < 3:
+        return false
+    q[0] = 0
+    q[1] = 0
+    return true
+
+# 导出为逻辑顺序的 [int]（队首在前，新分配列表）
+def deque_to_array(q: [int]) -> [int]:
+    cnt = deque_len(q)
+    out: [int] = list_new(cnt)
+    if cnt == 0:
+        return out
+    cap = q[2]
+    i = 0
+    while i < cnt:
+        out[i] = q[3 + ((q[0] + i) % cap)]
+        i += 1
+    return out

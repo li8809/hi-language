@@ -1,0 +1,156 @@
+# Hi 标准库 —— sort：列表排序与查找（用 Hi 语言编写）
+# 所有排序函数返回新列表，不修改/消费传入列表的语义由参数移动决定；
+# 若调用后仍需原列表，请用 clone(xs) 传参。
+# 算法：
+#   - sort_fast() 默认入口，堆排序 O(n log n)，适合中大规模（v2.0 新增）
+#   - sort_asc()  稳定插入排序 O(n^2)，需要稳定性时用
+#   - sort_desc() 稳定降序插入排序
+# 全部无递归，规避所有权移动难题。
+
+# 默认排序入口：堆排序升序，返回新列表（O(n log n)，不稳定）。
+# v2.0 新增：作为 sort 模块的推荐默认，替代 O(n^2) 的插入排序入口。
+# 注意：不命名为 sort()（与模块名 `use "sort"` 冲突，语言层解析为模块前缀）。
+def sort_fast(xs: [int]) -> [int]:
+    return sort_heap(xs)
+
+# 升序排序（稳定），返回新列表
+def sort_asc(xs: [int]) -> [int]:
+    n = len(xs)
+    out: [int] = list_new(n)
+    i = 0
+    while i < n:
+        out[i] = xs[i]
+        i += 1
+    # 插入排序：out[0..j) 有序，把 out[j] 插入到正确位置
+    j = 1
+    while j < n:
+        key = out[j]
+        k = j - 1
+        while k >= 0 and out[k] > key:
+            out[k + 1] = out[k]
+            k -= 1
+        out[k + 1] = key
+        j += 1
+    return out
+
+# 降序排序，返回新列表
+def sort_desc(xs: [int]) -> [int]:
+    n = len(xs)
+    out: [int] = list_new(n)
+    i = 0
+    while i < n:
+        out[i] = xs[i]
+        i += 1
+    j = 1
+    while j < n:
+        key = out[j]
+        k = j - 1
+        while k >= 0 and out[k] < key:
+            out[k + 1] = out[k]
+            k -= 1
+        out[k + 1] = key
+        j += 1
+    return out
+
+# 是否已升序排列
+def sort_is_asc(xs: [int]) -> bool:
+    n = len(xs)
+    i = 1
+    while i < n:
+        if xs[i - 1] > xs[i]:
+            return false
+        i += 1
+    return true
+
+# 二分查找：在升序列表中找 target，返回下标，未找到返回 -1
+def sort_binary_search(xs: [int], target: int) -> int:
+    lo = 0
+    hi = len(xs) - 1
+    while lo <= hi:
+        mid = (lo + hi) / 2
+        v = xs[mid]
+        if v == target:
+            return mid
+        if v < target:
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return -1
+
+# 第 k 小元素（k 从 0 开始），越界返回 0
+def sort_nth(xs: [int], k: int) -> int:
+    n = len(xs)
+    if k < 0 or k >= n:
+        return 0
+    ordered = sort_asc(xs)
+    return ordered[k]
+
+# —— v1.9.0 新增：堆排序（迭代，原地，全部内联以避免列表传参移动） ——
+
+# 堆排序，返回新列表（升序）。O(n log n)，适合中大规模列表。
+def sort_heap(xs: [int]) -> [int]:
+    n = len(xs)
+    out: [int] = list_new(n)
+    i = 0
+    while i < n:
+        out[i] = xs[i]
+        i += 1
+    # 建堆（下沉，内联 sift）
+    start = n / 2 - 1
+    while start >= 0:
+        root = start
+        while root * 2 + 1 <= n - 1:
+            child = root * 2 + 1
+            swap = root
+            if out[swap] < out[child]:
+                swap = child
+            # 拆成嵌套 if（等价于 `child+1 <= n-1 and out[swap]<out[child+1]`），
+            # 保持跨编译器兼容性；v1.9.12 起 expand_logic 已支持复合条件。
+            if child + 1 <= n - 1:
+                if out[swap] < out[child + 1]:
+                    swap = child + 1
+            if swap != root:
+                tmp = out[root]
+                out[root] = out[swap]
+                out[swap] = tmp
+                root = swap
+            else:
+                root = n
+        start -= 1
+    # 逐个取最大值到末尾
+    end = n - 1
+    while end > 0:
+        tmp2 = out[0]
+        out[0] = out[end]
+        out[end] = tmp2
+        root = 0
+        while root * 2 + 1 <= end - 1:
+            child = root * 2 + 1
+            swap = root
+            if out[swap] < out[child]:
+                swap = child
+            # 同上：嵌套 if 保持跨编译器兼容。
+            if child + 1 <= end - 1:
+                if out[swap] < out[child + 1]:
+                    swap = child + 1
+            if swap != root:
+                tmp3 = out[root]
+                out[root] = out[swap]
+                out[swap] = tmp3
+                root = swap
+            else:
+                root = end
+        end -= 1
+    return out
+
+# —— v1.1 交付增强新增 ——
+
+# 是否已降序排列
+def sort_is_desc(xs: [int]) -> bool:
+    n = len(xs)
+    i = 1
+    while i < n:
+        if xs[i - 1] < xs[i]:
+            return false
+        i += 1
+    return true

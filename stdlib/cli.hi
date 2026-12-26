@@ -1,0 +1,58 @@
+# Hi 标准库 —— cli：命令行参数解析（纯 Hi，双编译器一致）
+# 依赖内置 argc() / argv(i)（i 从 0 开始，argv(0) 为程序名）。
+# 提供：参数个数/取值、标志检测（--flag）、选项取值（--key value）。
+
+def arg_count() -> int:
+    return argc()
+
+def arg_at(i: int) -> str:
+    if i < 0:
+        return ""
+    if i >= argc():
+        return ""
+    return argv(i)
+
+def has_flag(flag: str) -> int:
+    # 精确匹配一个参数等于 flag（如 --verbose / -v）
+    i = 1
+    n = argc()
+    while i < n:
+        if argv(i) == flag:
+            return 1
+        i += 1
+    return 0
+
+def has_option(name: str) -> int:
+    # 是否存在 --key value 形式的选项
+    i = 1
+    n = argc()
+    while i < n:
+        if argv(i) == name:
+            return 1
+        i += 1
+    return 0
+
+def option_value(name: str) -> str:
+    # 取 --key value 的 value；未找到或无值返回 ""
+    i = 1
+    n = argc()
+    while i < n:
+        if argv(i) == name and i + 1 < n:
+            return argv(i + 1)
+        i += 1
+    return ""
+
+def first_positional() -> str:
+    # 返回第一个不以 '-' 开头的参数（跳过 --key value）
+    i = 1
+    n = argc()
+    while i < n:
+        a = argv(i)
+        if len(a) > 0 and byte(a, 0) == 45:  # '-'
+            # 形如 --key（长选项）则连同下一个值一起跳过
+            if len(a) > 1 and byte(a, 1) == 45 and i + 1 < n:
+                i += 1
+            i += 1
+        else:
+            return a
+    return ""

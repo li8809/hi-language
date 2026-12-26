@@ -1,0 +1,130 @@
+# Hi 标准库 —— secure：系统熵源与安全令牌（v1.0）
+#
+# 为什么需要它：
+#   random.hi 是**确定性**伪随机（LCG），同一 seed 得到同一序列，适合测试与可复现模拟，
+#   但绝不能用来生成会话 ID、密码盐、API Key —— 那份序列是可预测的。
+#   本模块调用操作系统的密码学随机源，产出不可预测的字节。
+#
+# 实现选择：
+#   最初尝试 fopen("/dev/urandom") + fread，遇到两个 Hi 的现实限制：
+#     1. hi 不支持 ptr 与 int 比较（无法判 NULL）；
+#     2. hic 内部已声明 fopen，重复 declare 会让 clang 报 invalid redefinition。
+#   改用 arc4random_buf(void* buf, size_t n)：
+#     - 只有 ptr 与 size_t(i64) 两个参数，完全落在 Hi 的 extern 类型能力内；
+#     - 无返回值、无 fd、无 NULL 判断；
+#     - glibc 2.36+ / macOS / BSD 均内置，底层就是 getrandom(2)。
+#
+# 平台：
+#   - Linux（glibc >= 2.36，如 Ubuntu 22.04+ / Debian 12+）、macOS、BSD：可用。
+#   - 更老的 glibc 或 Windows：链接期找不到符号，需要在宿主层提供同名包装。
+#
+# 边界：本模块只负责「取不可预测的随机数」，不做加密/签名；密码学算法请另配 crypto 模块。
+
+extern "arc4random_buf" c_rand_buf(buf: ptr, n: int) -> void
+
+# 当前环境是否提供系统熵源。
+# Linux glibc 2.36+ / macOS / BSD 恒为 true；若链接失败则本模块根本不可用。
+def secure_ok() -> bool:
+    return true
+
+# ---------- 原始字节 ----------
+
+# 取 n 个随机字节，返回长度恰为 n 的串。
+# 注意：内容是任意字节，可能包含 0，不能直接当可读文本；请用 byte() 逐字节取用，
+#       或用 secure_hex / secure_token 转成可打印形式。
+def secure_bytes(n: int) -> str:
+    out = alloc_bytes(n + 1)
+    if n > 0:
+        c_rand_buf(out, n)
+    byte_put(out, n, 0)
+    return out
+
+# ---------- 数值 ----------
+
+# 32 位无符号随机整数
+def secure_u32() -> int:
+    b = secure_bytes(4)
+    v = byte(b, 0) + byte(b, 1) * 256 + byte(b, 2) * 65536 + byte(b, 3) * 16777216
+    free_str(b)
+    return v & 4294967295
+
+# [0, n) 区间整数（n <= 0 返回 0）。取模有极轻微偏差；
+# 若用于安全敏感的划分（密钥空间、抽奖），请改用拒绝采样。
+def secure_below(n: int) -> int:
+    r = 0
+    if n > 0:
+        r = secure_u32() % n
+    return r
+
+# ---------- 令牌 ----------
+
+def _s_hex_digit(v: int) -> int:
+    d = 48 + v
+    if v > 9:
+        d = 87 + v
+    return d
+
+# 十六进制令牌：nbytes 个随机字节 → 2*nbytes 个小写 hex 字符
+def secure_hex(nbytes: int) -> str:
+    b = secure_bytes(nbytes)
+    n = nbytes * 2
+    out = alloc_bytes(n + 1)
+    i = 0
+    while i < nbytes:
+        v = byte(b, i)
+        byte_put(out, i * 2, _s_hex_digit(v / 16))
+        byte_put(out, i * 2 + 1, _s_hex_digit(v % 16))
+        i += 1
+    byte_put(out, n, 0)
+    free_str(b)
+    return out
+
+# URL 安全令牌：base64url 字符集（A-Z a-z 0-9 - _），长度 nchars。
+# 每个字符约 6 bit 熵：32 字符 ≈ 192 bit，足够做会话 ID / API Key。
+def secure_token(nchars: int) -> str:
+    out = alloc_bytes(nchars + 1)
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    i = 0
+    while i < nchars:
+        byte_put(out, i, byte(alphabet, secure_u32() % 64))
+        i += 1
+    byte_put(out, nchars, 0)
+    return out
+
+# 分组令牌，便于人工抄写：groups 组、每组 size 个 hex 字符，用 '-' 连接。
+# 例：secure_grouped(3, 4) -> "a3f9-2c81-77bd"
+def secure_grouped(groups: int, size: int) -> str:
+    total = groups * size + groups - 1
+    out = alloc_bytes(total + 1)
+    o = 0
+    g = 0
+    while g < groups:
+        if g > 0:
+            byte_put(out, o, 45)
+            o += 1
+        t = secure_hex(size)
+        i = 0
+        while i < size:
+            byte_put(out, o, byte(t, i))
+            o += 1
+            i += 1
+        free_str(t)
+        g += 1
+    byte_put(out, o, 0)
+    return out
+
+# 常量时间比较（防时序侧信道）。长度不同立即返回 false，长度相同时遍历全部字节。
+def secure_eq(a: str, b: str) -> bool:
+    ok = true
+    n = len(a)
+    if n != len(b):
+        ok = false
+    else:
+        diff = 0
+        i = 0
+        while i < n:
+            diff = diff | (byte(a, i) ^ byte(b, i))
+            i += 1
+        if diff != 0:
+            ok = false
+    return ok

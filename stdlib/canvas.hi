@@ -1,0 +1,856 @@
+# Hi 标准库 —— canvas：纯 Hi 软件光栅画布（零外部依赖）
+#
+# 画布是一个 [int]：槽 0 = 宽，槽 1 = 高，槽 2 起按行主序存像素（0xRRGGBB）。
+# 所有绘制函数「接收画布、返回同一块画布」，因此调用方按链式重新绑定：
+#
+#     cv = canvas_new(256, 256)
+#     cv = canvas_fill(cv, 0xFFFFFF)
+#     cv = canvas_rect(cv, 16, 16, 96, 64, 0x0B6BCB)
+#     cv = canvas_circle(cv, 160, 160, 48, 0xF22424)
+#
+# 为什么是返回式：接收画布、返回画布，调用方可以继续链式绘制。
+# 0.1.8 起传参是借用，`cv = f(cv, ...)` 可以写在循环体里，也可以连续取值。
+# 批量接口（canvas_rects / canvas_dots）保留，用于「一次画很多」以减少调用开销。
+#
+# 产出两种格式，都是纯文本，不需要任何图像库：
+#   - canvas_to_ppm   标准 P3 PPM（GIMP / ImageMagick / PIL 均可读）
+#   - canvas_to_html  单个 HTML 文件，内嵌 <canvas> 与 ImageData，浏览器直接打开
+
+# 新建画布，默认白底
+def canvas_new(w: int, h: int) -> [int]:
+    ww = w
+    hh = h
+    if ww < 1:
+        ww = 1
+    if hh < 1:
+        hh = 1
+    n = ww * hh
+    cv: [int] = list_new(n + 2)
+    cv[0] = ww
+    cv[1] = hh
+    i = 0
+    while i < n:
+        cv[i + 2] = 16777215
+        i += 1
+    return cv
+
+def canvas_width(cv: [int]) -> int:
+    return cv[0]
+
+def canvas_height(cv: [int]) -> int:
+    return cv[1]
+
+# 整幅填充
+def canvas_fill(cv: [int], c: int) -> [int]:
+    w = cv[0]
+    h = cv[1]
+    n = w * h
+    v = c & 16777215
+    i = 0
+    while i < n:
+        cv[i + 2] = v
+        i += 1
+    return cv
+
+# 写一个像素（越界自动忽略）
+def canvas_set(cv: [int], x: int, y: int, c: int) -> [int]:
+    w = cv[0]
+    h = cv[1]
+    if x >= 0 and x < w and y >= 0 and y < h:
+        cv[2 + y * w + x] = c & 16777215
+    return cv
+
+# 读一个像素，越界返回 -1
+def canvas_get(cv: [int], x: int, y: int) -> int:
+    w = cv[0]
+    h = cv[1]
+    if x >= 0 and x < w and y >= 0 and y < h:
+        return cv[2 + y * w + x]
+    return -1
+
+# 水平线（内部直接写索引，不嵌套调用）
+def canvas_hline(cv: [int], x: int, y: int, len: int, c: int) -> [int]:
+    w = cv[0]
+    h = cv[1]
+    v = c & 16777215
+    if y >= 0 and y < h:
+        x0 = x
+        x1 = x + len
+        if x0 < 0:
+            x0 = 0
+        if x1 > w:
+            x1 = w
+        while x0 < x1:
+            cv[2 + y * w + x0] = v
+            x0 += 1
+    return cv
+
+# 垂直线
+def canvas_vline(cv: [int], x: int, y: int, len: int, c: int) -> [int]:
+    w = cv[0]
+    h = cv[1]
+    v = c & 16777215
+    if x >= 0 and x < w:
+        y0 = y
+        y1 = y + len
+        if y0 < 0:
+            y0 = 0
+        if y1 > h:
+            y1 = h
+        while y0 < y1:
+            cv[2 + y0 * w + x] = v
+            y0 += 1
+    return cv
+
+# Bresenham 直线
+def canvas_line(cv: [int], x0: int, y0: int, x1: int, y1: int, c: int) -> [int]:
+    w = cv[0]
+    h = cv[1]
+    v = c & 16777215
+    dx = x1 - x0
+    if dx < 0:
+        dx = 0 - dx
+    dy = y1 - y0
+    if dy < 0:
+        dy = 0 - dy
+    sx = 1
+    if x0 > x1:
+        sx = -1
+    sy = 1
+    if y0 > y1:
+        sy = -1
+    err = dx - dy
+    x = x0
+    y = y0
+    done = 0
+    while done == 0:
+        if x >= 0 and x < w and y >= 0 and y < h:
+            cv[2 + y * w + x] = v
+        if x == x1 and y == y1:
+            done = 1
+        else:
+            e2 = err * 2
+            if e2 > (0 - dy):
+                err -= dy
+                x += sx
+            if e2 < dx:
+                err += dx
+                y += sy
+    return cv
+
+# 实心矩形
+def canvas_rect(cv: [int], x: int, y: int, w: int, h: int, c: int) -> [int]:
+    cw = cv[0]
+    ch = cv[1]
+    v = c & 16777215
+    x0 = x
+    x1 = x + w
+    if x0 < 0:
+        x0 = 0
+    if x1 > cw:
+        x1 = cw
+    yy = y
+    yend = y + h
+    if yy < 0:
+        yy = 0
+    if yend > ch:
+        yend = ch
+    while yy < yend:
+        xx = x0
+        while xx < x1:
+            cv[2 + yy * cw + xx] = v
+            xx += 1
+        yy += 1
+    return cv
+
+# 矩形边框
+def canvas_frame(cv: [int], x: int, y: int, w: int, h: int, c: int) -> [int]:
+    cur = canvas_hline(cv, x, y, w, c)
+    cur = canvas_hline(cur, x, y + h - 1, w, c)
+    cur = canvas_vline(cur, x, y, h, c)
+    cur = canvas_vline(cur, x + w - 1, y, h, c)
+    return cur
+
+def _cv_isqrt(n: int) -> int:
+    if n <= 0:
+        return 0
+    x = n
+    y = (x + 1) / 2
+    while y < x:
+        x = y
+        y = (x + n / x) / 2
+    return x
+
+# 实心圆（逐行扫描线）
+def canvas_circle(cv: [int], cx: int, cy: int, r: int, c: int) -> [int]:
+    w = cv[0]
+    h = cv[1]
+    v = c & 16777215
+    if r < 0:
+        r = 0
+    y = 0 - r
+    while y <= r:
+        t = r * r - y * y
+        dx = _cv_isqrt(t)
+        py = cy + y
+        if py >= 0 and py < h:
+            x0 = cx - dx
+            x1 = cx + dx
+            if x0 < 0:
+                x0 = 0
+            if x1 >= w:
+                x1 = w - 1
+            while x0 <= x1:
+                cv[2 + py * w + x0] = v
+                x0 += 1
+        y += 1
+    return cv
+
+# 圆环（中点圆算法，1px 宽）
+def canvas_ring(cv: [int], cx: int, cy: int, r: int, c: int) -> [int]:
+    w = cv[0]
+    h = cv[1]
+    v = c & 16777215
+    if r < 1:
+        if cx >= 0 and cx < w and cy >= 0 and cy < h:
+            cv[2 + cy * w + cx] = v
+    else:
+        x = r
+        y = 0
+        err = 1 - r
+        while x >= y:
+            q = 0
+            while q < 4:
+                sx = 1
+                sy = 1
+                if q == 1:
+                    sx = -1
+                if q == 2:
+                    sy = -1
+                if q == 3:
+                    sx = -1
+                    sy = -1
+                px = cx + sx * x
+                py = cy + sy * y
+                if px >= 0 and px < w and py >= 0 and py < h:
+                    cv[2 + py * w + px] = v
+                px = cx + sx * y
+                py = cy + sy * x
+                if px >= 0 and px < w and py >= 0 and py < h:
+                    cv[2 + py * w + px] = v
+                q += 1
+            y += 1
+            if err < 0:
+                err += 2 * y + 1
+            else:
+                x -= 1
+                err += 2 * (y - x) + 1
+    return cv
+
+# 一次画多个矩形：coords 为 [x0,y0,w0,h0, x1,y1,w1,h1, ...]（每组 4 个整数）。
+# 用于循环场景——一次调用画完多个矩形，减少函数调用开销。
+def canvas_rects(cv: [int], coords: [int], c: int) -> [int]:
+    cw = cv[0]
+    ch = cv[1]
+    v = c & 16777215
+    n = len(coords) / 4
+    i = 0
+    while i < n:
+        b = i * 4
+        x0 = coords[b]
+        y0 = coords[b + 1]
+        x1 = x0 + coords[b + 2]
+        y1 = y0 + coords[b + 3]
+        if x0 < 0:
+            x0 = 0
+        if y0 < 0:
+            y0 = 0
+        if x1 > cw:
+            x1 = cw
+        if y1 > ch:
+            y1 = ch
+        yy = y0
+        while yy < y1:
+            xx = x0
+            while xx < x1:
+                cv[2 + yy * cw + xx] = v
+                xx += 1
+            yy += 1
+        i += 1
+    return cv
+
+# 一次画多个点：coords 为 [x0,y0, x1,y1, ...]
+def canvas_dots(cv: [int], coords: [int], c: int) -> [int]:
+    w = cv[0]
+    h = cv[1]
+    v = c & 16777215
+    n = len(coords) / 2
+    i = 0
+    while i < n:
+        x = coords[i * 2]
+        y = coords[i * 2 + 1]
+        if x >= 0 and x < w and y >= 0 and y < h:
+            cv[2 + y * w + x] = v
+        i += 1
+    return cv
+
+# 一次画多个矩形，每个矩形一种颜色。
+# coords 每组 4 个整数（x, y, w, h），colors 与矩形一一对应。
+# 这是画柱状图 / 热力图的标准写法：一次调用画完所有点，减少调用开销。
+def canvas_rects_c(cv: [int], coords: [int], colors: [int]) -> [int]:
+    cw = cv[0]
+    ch = cv[1]
+    n = len(coords) / 4
+    i = 0
+    while i < n:
+        b = i * 4
+        v = colors[i] & 16777215
+        x0 = coords[b]
+        y0 = coords[b + 1]
+        x1 = x0 + coords[b + 2]
+        y1 = y0 + coords[b + 3]
+        if x0 < 0:
+            x0 = 0
+        if y0 < 0:
+            y0 = 0
+        if x1 > cw:
+            x1 = cw
+        if y1 > ch:
+            y1 = ch
+        yy = y0
+        while yy < y1:
+            xx = x0
+            while xx < x1:
+                cv[2 + yy * cw + xx] = v
+                xx += 1
+            yy += 1
+        i += 1
+    return cv
+
+# 导出 P3 PPM（ASCII，通用图像格式）。返回画布本身，便于继续链式导出多种格式；
+# 文件大小请用 io.file_size(path) 查。
+def canvas_to_ppm(cv: [int], path: str) -> [int]:
+    w = cv[0]
+    h = cv[1]
+    n = w * h
+    cap = 80 + n * 13
+    buf = alloc_bytes(cap)
+    o = 0
+    byte_put(buf, o, 80)
+    o += 1
+    byte_put(buf, o, 51)
+    o += 1
+    byte_put(buf, o, 10)
+    o += 1
+    t = i2s(w)
+    k = 0
+    while k < len(t):
+        byte_put(buf, o, byte(t, k))
+        o += 1
+        k += 1
+    free_str(t)
+    byte_put(buf, o, 32)
+    o += 1
+    t = i2s(h)
+    k = 0
+    while k < len(t):
+        byte_put(buf, o, byte(t, k))
+        o += 1
+        k += 1
+    free_str(t)
+    byte_put(buf, o, 10)
+    o += 1
+    byte_put(buf, o, 50)
+    o += 1
+    byte_put(buf, o, 53)
+    o += 1
+    byte_put(buf, o, 53)
+    o += 1
+    byte_put(buf, o, 10)
+    o += 1
+    i = 0
+    while i < n:
+        c = cv[i + 2]
+        ch = 0
+        while ch < 3:
+            v = (c >> 16) & 255
+            if ch == 1:
+                v = (c >> 8) & 255
+            if ch == 2:
+                v = c & 255
+            t = i2s(v)
+            k = 0
+            while k < len(t):
+                byte_put(buf, o, byte(t, k))
+                o += 1
+                k += 1
+            free_str(t)
+            if ch < 2:
+                byte_put(buf, o, 32)
+                o += 1
+            ch += 1
+        byte_put(buf, o, 10)
+        o += 1
+        i += 1
+    byte_put(buf, o, 0)
+    write_file(path, buf)
+    return cv
+
+# 导出单文件 HTML：内嵌 <canvas> + ImageData，浏览器直接打开即可看图。
+# 像素以十六进制串内嵌（每像素 6 字符），不需要任何外部资源。
+# 返回画布本身（同 canvas_to_ppm），文件大小用 io.file_size(path) 查。
+def canvas_to_html(cv: [int], path: str, title: str) -> [int]:
+    w = cv[0]
+    h = cv[1]
+    n = w * h
+    hexbuf = alloc_bytes(n * 6 + 1)
+    d = "0123456789abcdef"
+    i = 0
+    o = 0
+    while i < n:
+        c = cv[i + 2]
+        r = (c >> 16) & 255
+        g = (c >> 8) & 255
+        b = c & 255
+        byte_put(hexbuf, o, byte(d, r >> 4))
+        byte_put(hexbuf, o + 1, byte(d, r & 15))
+        byte_put(hexbuf, o + 2, byte(d, g >> 4))
+        byte_put(hexbuf, o + 3, byte(d, g & 15))
+        byte_put(hexbuf, o + 4, byte(d, b >> 4))
+        byte_put(hexbuf, o + 5, byte(d, b & 15))
+        o += 6
+        i += 1
+    byte_put(hexbuf, o, 0)
+
+    ws = i2s(w)
+    hs = i2s(h)
+    p1 = concat("<!doctype html>\n<html><head><meta charset=\"utf-8\">\n<title>", title)
+    p2 = concat(p1, "</title>\n<style>html,body{margin:0;height:100%;background:#16181d;display:flex;align-items:center;justify-content:center}canvas{image-rendering:pixelated;box-shadow:0 8px 40px #0009}</style>\n</head><body>\n<canvas id=\"c\" width=\"")
+    free_str(p1)
+    p3 = concat(p2, ws)
+    free_str(p2)
+    free_str(ws)
+    p4 = concat(p3, "\" height=\"")
+    free_str(p3)
+    p5 = concat(p4, hs)
+    free_str(p4)
+    free_str(hs)
+    p6 = concat(p5, "\"></canvas>\n<script>\nconst H=\"")
+    free_str(p5)
+    p7 = concat(p6, hexbuf)
+    free_str(p6)
+    free_str(hexbuf)
+    tail = "\";\nconst cv=document.getElementById(\"c\"),ctx=cv.getContext(\"2d\");\nconst img=ctx.createImageData(cv.width,cv.height);\nfor(let i=0;i<cv.width*cv.height;i++){const v=parseInt(H.substr(i*6,6),16);img.data[i*4]=v>>16;img.data[i*4+1]=(v>>8)&255;img.data[i*4+2]=v&255;img.data[i*4+3]=255;}\nctx.putImageData(img,0,0);\n</script>\n</body></html>\n"
+    p8 = concat(p7, tail)
+    free_str(p7)
+    write_file(path, p8)
+    return cv
+
+# —— v0.1.7：点阵文字与 alpha 混合 ——
+# 内置 5x7 点阵字体（40 个字模：0-9、A-Z、空格、. - :），无需外部字体文件。
+# 每字符 7 行，每行一个 5 位掩码（bit4 = 最左列）。
+def _cv_font() -> str:
+    s = alloc_bytes(281)
+    byte_put(s, 0, 15)
+    byte_put(s, 1, 18)
+    byte_put(s, 2, 20)
+    byte_put(s, 3, 22)
+    byte_put(s, 4, 26)
+    byte_put(s, 5, 18)
+    byte_put(s, 6, 15)
+    byte_put(s, 7, 5)
+    byte_put(s, 8, 13)
+    byte_put(s, 9, 5)
+    byte_put(s, 10, 5)
+    byte_put(s, 11, 5)
+    byte_put(s, 12, 5)
+    byte_put(s, 13, 15)
+    byte_put(s, 14, 15)
+    byte_put(s, 15, 18)
+    byte_put(s, 16, 2)
+    byte_put(s, 17, 3)
+    byte_put(s, 18, 5)
+    byte_put(s, 19, 9)
+    byte_put(s, 20, 32)
+    byte_put(s, 21, 32)
+    byte_put(s, 22, 3)
+    byte_put(s, 23, 5)
+    byte_put(s, 24, 3)
+    byte_put(s, 25, 2)
+    byte_put(s, 26, 18)
+    byte_put(s, 27, 15)
+    byte_put(s, 28, 3)
+    byte_put(s, 29, 7)
+    byte_put(s, 30, 11)
+    byte_put(s, 31, 19)
+    byte_put(s, 32, 32)
+    byte_put(s, 33, 3)
+    byte_put(s, 34, 3)
+    byte_put(s, 35, 32)
+    byte_put(s, 36, 17)
+    byte_put(s, 37, 31)
+    byte_put(s, 38, 2)
+    byte_put(s, 39, 2)
+    byte_put(s, 40, 18)
+    byte_put(s, 41, 15)
+    byte_put(s, 42, 7)
+    byte_put(s, 43, 9)
+    byte_put(s, 44, 17)
+    byte_put(s, 45, 31)
+    byte_put(s, 46, 18)
+    byte_put(s, 47, 18)
+    byte_put(s, 48, 15)
+    byte_put(s, 49, 32)
+    byte_put(s, 50, 2)
+    byte_put(s, 51, 3)
+    byte_put(s, 52, 5)
+    byte_put(s, 53, 9)
+    byte_put(s, 54, 9)
+    byte_put(s, 55, 9)
+    byte_put(s, 56, 15)
+    byte_put(s, 57, 18)
+    byte_put(s, 58, 18)
+    byte_put(s, 59, 15)
+    byte_put(s, 60, 18)
+    byte_put(s, 61, 18)
+    byte_put(s, 62, 15)
+    byte_put(s, 63, 15)
+    byte_put(s, 64, 18)
+    byte_put(s, 65, 18)
+    byte_put(s, 66, 16)
+    byte_put(s, 67, 2)
+    byte_put(s, 68, 3)
+    byte_put(s, 69, 13)
+    byte_put(s, 70, 15)
+    byte_put(s, 71, 18)
+    byte_put(s, 72, 18)
+    byte_put(s, 73, 32)
+    byte_put(s, 74, 18)
+    byte_put(s, 75, 18)
+    byte_put(s, 76, 18)
+    byte_put(s, 77, 31)
+    byte_put(s, 78, 18)
+    byte_put(s, 79, 18)
+    byte_put(s, 80, 31)
+    byte_put(s, 81, 18)
+    byte_put(s, 82, 18)
+    byte_put(s, 83, 31)
+    byte_put(s, 84, 15)
+    byte_put(s, 85, 18)
+    byte_put(s, 86, 17)
+    byte_put(s, 87, 17)
+    byte_put(s, 88, 17)
+    byte_put(s, 89, 18)
+    byte_put(s, 90, 15)
+    byte_put(s, 91, 31)
+    byte_put(s, 92, 18)
+    byte_put(s, 93, 18)
+    byte_put(s, 94, 18)
+    byte_put(s, 95, 18)
+    byte_put(s, 96, 18)
+    byte_put(s, 97, 31)
+    byte_put(s, 98, 32)
+    byte_put(s, 99, 17)
+    byte_put(s, 100, 17)
+    byte_put(s, 101, 31)
+    byte_put(s, 102, 17)
+    byte_put(s, 103, 17)
+    byte_put(s, 104, 32)
+    byte_put(s, 105, 32)
+    byte_put(s, 106, 17)
+    byte_put(s, 107, 17)
+    byte_put(s, 108, 31)
+    byte_put(s, 109, 17)
+    byte_put(s, 110, 17)
+    byte_put(s, 111, 17)
+    byte_put(s, 112, 15)
+    byte_put(s, 113, 18)
+    byte_put(s, 114, 17)
+    byte_put(s, 115, 24)
+    byte_put(s, 116, 18)
+    byte_put(s, 117, 18)
+    byte_put(s, 118, 16)
+    byte_put(s, 119, 18)
+    byte_put(s, 120, 18)
+    byte_put(s, 121, 18)
+    byte_put(s, 122, 32)
+    byte_put(s, 123, 18)
+    byte_put(s, 124, 18)
+    byte_put(s, 125, 18)
+    byte_put(s, 126, 15)
+    byte_put(s, 127, 5)
+    byte_put(s, 128, 5)
+    byte_put(s, 129, 5)
+    byte_put(s, 130, 5)
+    byte_put(s, 131, 5)
+    byte_put(s, 132, 15)
+    byte_put(s, 133, 8)
+    byte_put(s, 134, 3)
+    byte_put(s, 135, 3)
+    byte_put(s, 136, 3)
+    byte_put(s, 137, 3)
+    byte_put(s, 138, 19)
+    byte_put(s, 139, 13)
+    byte_put(s, 140, 18)
+    byte_put(s, 141, 19)
+    byte_put(s, 142, 21)
+    byte_put(s, 143, 25)
+    byte_put(s, 144, 21)
+    byte_put(s, 145, 19)
+    byte_put(s, 146, 18)
+    byte_put(s, 147, 17)
+    byte_put(s, 148, 17)
+    byte_put(s, 149, 17)
+    byte_put(s, 150, 17)
+    byte_put(s, 151, 17)
+    byte_put(s, 152, 17)
+    byte_put(s, 153, 32)
+    byte_put(s, 154, 18)
+    byte_put(s, 155, 28)
+    byte_put(s, 156, 22)
+    byte_put(s, 157, 22)
+    byte_put(s, 158, 18)
+    byte_put(s, 159, 18)
+    byte_put(s, 160, 18)
+    byte_put(s, 161, 18)
+    byte_put(s, 162, 26)
+    byte_put(s, 163, 22)
+    byte_put(s, 164, 20)
+    byte_put(s, 165, 18)
+    byte_put(s, 166, 18)
+    byte_put(s, 167, 18)
+    byte_put(s, 168, 15)
+    byte_put(s, 169, 18)
+    byte_put(s, 170, 18)
+    byte_put(s, 171, 18)
+    byte_put(s, 172, 18)
+    byte_put(s, 173, 18)
+    byte_put(s, 174, 15)
+    byte_put(s, 175, 31)
+    byte_put(s, 176, 18)
+    byte_put(s, 177, 18)
+    byte_put(s, 178, 31)
+    byte_put(s, 179, 17)
+    byte_put(s, 180, 17)
+    byte_put(s, 181, 17)
+    byte_put(s, 182, 15)
+    byte_put(s, 183, 18)
+    byte_put(s, 184, 18)
+    byte_put(s, 185, 18)
+    byte_put(s, 186, 22)
+    byte_put(s, 187, 19)
+    byte_put(s, 188, 14)
+    byte_put(s, 189, 31)
+    byte_put(s, 190, 18)
+    byte_put(s, 191, 18)
+    byte_put(s, 192, 31)
+    byte_put(s, 193, 21)
+    byte_put(s, 194, 19)
+    byte_put(s, 195, 18)
+    byte_put(s, 196, 16)
+    byte_put(s, 197, 17)
+    byte_put(s, 198, 17)
+    byte_put(s, 199, 15)
+    byte_put(s, 200, 2)
+    byte_put(s, 201, 2)
+    byte_put(s, 202, 31)
+    byte_put(s, 203, 32)
+    byte_put(s, 204, 5)
+    byte_put(s, 205, 5)
+    byte_put(s, 206, 5)
+    byte_put(s, 207, 5)
+    byte_put(s, 208, 5)
+    byte_put(s, 209, 5)
+    byte_put(s, 210, 18)
+    byte_put(s, 211, 18)
+    byte_put(s, 212, 18)
+    byte_put(s, 213, 18)
+    byte_put(s, 214, 18)
+    byte_put(s, 215, 18)
+    byte_put(s, 216, 15)
+    byte_put(s, 217, 18)
+    byte_put(s, 218, 18)
+    byte_put(s, 219, 18)
+    byte_put(s, 220, 18)
+    byte_put(s, 221, 18)
+    byte_put(s, 222, 11)
+    byte_put(s, 223, 5)
+    byte_put(s, 224, 18)
+    byte_put(s, 225, 18)
+    byte_put(s, 226, 18)
+    byte_put(s, 227, 22)
+    byte_put(s, 228, 22)
+    byte_put(s, 229, 22)
+    byte_put(s, 230, 11)
+    byte_put(s, 231, 18)
+    byte_put(s, 232, 18)
+    byte_put(s, 233, 11)
+    byte_put(s, 234, 5)
+    byte_put(s, 235, 11)
+    byte_put(s, 236, 18)
+    byte_put(s, 237, 18)
+    byte_put(s, 238, 18)
+    byte_put(s, 239, 18)
+    byte_put(s, 240, 11)
+    byte_put(s, 241, 5)
+    byte_put(s, 242, 5)
+    byte_put(s, 243, 5)
+    byte_put(s, 244, 5)
+    byte_put(s, 245, 32)
+    byte_put(s, 246, 2)
+    byte_put(s, 247, 3)
+    byte_put(s, 248, 5)
+    byte_put(s, 249, 9)
+    byte_put(s, 250, 17)
+    byte_put(s, 251, 32)
+    byte_put(s, 252, 1)
+    byte_put(s, 253, 1)
+    byte_put(s, 254, 1)
+    byte_put(s, 255, 1)
+    byte_put(s, 256, 1)
+    byte_put(s, 257, 1)
+    byte_put(s, 258, 1)
+    byte_put(s, 259, 1)
+    byte_put(s, 260, 1)
+    byte_put(s, 261, 1)
+    byte_put(s, 262, 1)
+    byte_put(s, 263, 1)
+    byte_put(s, 264, 1)
+    byte_put(s, 265, 5)
+    byte_put(s, 266, 1)
+    byte_put(s, 267, 1)
+    byte_put(s, 268, 1)
+    byte_put(s, 269, 15)
+    byte_put(s, 270, 1)
+    byte_put(s, 271, 1)
+    byte_put(s, 272, 1)
+    byte_put(s, 273, 1)
+    byte_put(s, 274, 5)
+    byte_put(s, 275, 1)
+    byte_put(s, 276, 1)
+    byte_put(s, 277, 5)
+    byte_put(s, 278, 1)
+    byte_put(s, 279, 1)
+    return s
+
+def _cv_font_idx(ch: int) -> int:
+    # 字模表顺序：0-9（0..9）、A-Z（10..35）、空格(36)、.(37)、-(38)、:(39)
+    if ch >= 97 and ch <= 122:
+        return 10 + (ch - 97)
+    if ch >= 65 and ch <= 90:
+        return 10 + (ch - 65)
+    if ch >= 48 and ch <= 57:
+        return ch - 48
+    if ch == 46:
+        return 37
+    if ch == 45:
+        return 38
+    if ch == 58:
+        return 39
+    return 36
+
+# 在画布上绘制文字（5x7 点阵，scale 倍放大），支持 0-9 A-Z 与 . - : 空格。
+# 小写字母自动转大写；未知字符按空格处理。返回画布。
+# 例：cv = canvas_text(cv, 8, 8, "HI 0.1.7", rgb(11, 107, 203), 2)
+def canvas_text(cv: [int], x: int, y: int, s: str, c: int, scale: int) -> [int]:
+    fd = _cv_font()
+    w = cv[0]
+    h = cv[1]
+    sc = scale
+    if sc < 1:
+        sc = 1
+    n = len(s)
+    i = 0
+    cx = x
+    while i < n:
+        fi = _cv_font_idx(byte(s, i)) * 7
+        row = 0
+        while row < 7:
+            bits = byte(fd, fi + row) - 1
+            col = 0
+            while col < 5:
+                b1 = (bits >> (4 - col)) & 1
+                if b1 == 1:
+                    dy = 0
+                    while dy < sc:
+                        dx = 0
+                        while dx < sc:
+                            px = cx + col * sc + dx
+                            py = y + row * sc + dy
+                            if px >= 0 and px < w and py >= 0 and py < h:
+                                cv[2 + py * w + px] = c
+                            dx += 1
+                        dy += 1
+                col += 1
+            row += 1
+        cx += 6 * sc
+        i += 1
+    return cv
+
+# 文字像素宽度（含字间 1 列空隙，末字符不计尾部空隙）。
+def canvas_text_width(s: str, scale: int) -> int:
+    sc = scale
+    if sc < 1:
+        sc = 1
+    n = len(s)
+    if n <= 0:
+        return 0
+    return n * 6 * sc - sc
+
+# 文字像素高度。
+def canvas_text_height(scale: int) -> int:
+    sc = scale
+    if sc < 1:
+        sc = 1
+    return 7 * sc
+
+# 按 alpha（0-255）把颜色混合到单像素上。a=0 无变化，a=255 直接覆盖。
+# 例：cv = canvas_blend(cv, 10, 10, rgb(242, 36, 36), 128)
+def canvas_blend(cv: [int], x: int, y: int, c: int, a: int) -> [int]:
+    w = cv[0]
+    h = cv[1]
+    ok = 1
+    if x < 0 or y < 0 or x >= w or y >= h:
+        ok = 0
+    if a <= 0:
+        ok = 0
+    if ok == 1:
+        if a >= 255:
+            cv[2 + y * w + x] = c
+        else:
+            base = cv[2 + y * w + x]
+            r1 = (c >> 16) & 255
+            g1 = (c >> 8) & 255
+            b1 = c & 255
+            r2 = (base >> 16) & 255
+            g2 = (base >> 8) & 255
+            b2 = base & 255
+            rr = (r1 * a + r2 * (255 - a)) / 255
+            gg = (g1 * a + g2 * (255 - a)) / 255
+            bb = (b1 * a + b2 * (255 - a)) / 255
+            cv[2 + y * w + x] = (rr << 16) | (gg << 8) | bb
+    return cv
+
+# 半透明矩形（逐像素混合），适合做水印/高亮底色。返回画布。
+def canvas_rect_blend(cv: [int], x: int, y: int, w: int, h: int, c: int, a: int) -> [int]:
+    cw = cv[0]
+    ch = cv[1]
+    yy = y
+    while yy < y + h:
+        xx = x
+        while xx < x + w:
+            if xx >= 0 and xx < cw and yy >= 0 and yy < ch:
+                base = cv[2 + yy * cw + xx]
+                r1 = (c >> 16) & 255
+                g1 = (c >> 8) & 255
+                b1 = c & 255
+                r2 = (base >> 16) & 255
+                g2 = (base >> 8) & 255
+                b2 = base & 255
+                rr = (r1 * a + r2 * (255 - a)) / 255
+                gg = (g1 * a + g2 * (255 - a)) / 255
+                bb = (b1 * a + b2 * (255 - a)) / 255
+                cv[2 + yy * cw + xx] = (rr << 16) | (gg << 8) | bb
+            xx += 1
+        yy += 1
+    return cv

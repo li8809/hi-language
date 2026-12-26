@@ -1,0 +1,179 @@
+# Hi 标准库 —— app：APP 壳原生桥（0.2 第八步 #15 / 0.1.11）
+#
+# 仅在 WASM 目标（hi app build/run、hic app build/run）下可用；纯浏览器打开 web 产物时
+# app_has_shell() 返回 0、app_platform() 返回 "web"，其余调用安全降级为空串 / 0。
+#
+# 模型：
+#   - 原生能力由 APP 壳提供。壳向页面注入 window.__HI_APP__ = { shell, platform, call(name, arg) }，
+#     call 是同步函数，返回 { ok: true, value: "..." } 或 { ok: false, error: "..." }。
+#   - 桌面参考壳：runtime/app/hi_app_shell.js（Node + 系统 Chromium --app 窗口），
+#     经本地 HTTP `/__hi_native__/call` 端点实现 store / clipboard / fs（沙箱）/ notify 等能力；
+#     能力受包内 manifest.json 的 permissions 约束。
+#   - 移动端（Android WebView 的 @JavascriptInterface / iOS WKWebView 的 messageHandler）
+#     按同一契约注入 window.__HI_APP__ 即可，Hi 侧代码无需改动（详见 docs/技术文档/APP壳与原生桥.md）。
+#
+# 约定：
+#   - app_call(name, arg) 返回字符串结果；失败返回 ""，原因写入 app_last_error()。
+#   - 高层封装失败时返回安全默认值（"" / 0），需要区分原因时调用 app_last_error()。
+#   - 本模块自带 extern 声明、不 use 其它模块（hic 的 use 展开不跨模块去重）。
+#
+# 典型写法（见 examples/app_notes.hi）：
+#   if app_has_shell() == 1:
+#       app_store_set("note", "hello")
+#       print(app_store_get("note"))
+
+# ============================================================================
+# 1. 外部符号声明（JS 侧实现见 runtime/web/hi_runtime.js）
+# ============================================================================
+
+extern "hi_web_has_shell" app_c_has_shell() -> i32
+extern "hi_web_native_call" app_c_call(name: str, arg: str) -> str
+extern "hi_web_native_error" app_c_error() -> str
+
+# ============================================================================
+# 2. 通用原生调用
+# ============================================================================
+
+def app_has_shell() -> int:
+    r = app_c_has_shell()
+    return r
+
+# 通用调用：name 形如 "store.get"，arg 为字符串参数。
+# 成功返回结果字符串；失败返回 ""，可用 app_last_error() 取原因。
+def app_call(name: str, arg: str) -> str:
+    r = app_c_call(name, arg)
+    return r
+
+def app_last_error() -> str:
+    r = app_c_error()
+    return r
+
+def app_ok(name: str, arg: str) -> int:
+    r = app_c_call(name, arg)
+    if len(r) > 0:
+        return 1
+    return 0
+
+# ============================================================================
+# 3. 应用信息
+# ============================================================================
+
+def app_platform() -> str:
+    if app_c_has_shell() == 0:
+        return "web"
+    r = app_c_call("app.platform", "")
+    if len(r) == 0:
+        return "unknown"
+    return r
+
+def app_shell() -> str:
+    if app_c_has_shell() == 0:
+        return "none"
+    r = app_c_call("app.shell", "")
+    if len(r) == 0:
+        return "unknown"
+    return r
+
+# 应用信息，按行 "key=value" 返回（name / id / version / platform / shell / permissions）
+def app_info() -> str:
+    if app_c_has_shell() == 0:
+        return "name=\nid=\nversion=\nplatform=web\nshell=none\npermissions="
+    r = app_c_call("app.info", "")
+    return r
+
+# 查询是否拥有某项权限（app / store / clipboard / fs / notify）；返回 1/0
+def app_has_permission(perm: str) -> int:
+    if app_c_has_shell() == 0:
+        return 0
+    r = app_c_call("app.permission", perm)
+    if r == "1":
+        return 1
+    return 0
+
+# ============================================================================
+# 4. 持久键值存储（需要 store 权限）
+# ============================================================================
+
+def app_store_get(key: str) -> str:
+    r = app_c_call("store.get", key)
+    return r
+
+def app_store_set(key: str, val: str) -> int:
+    r = app_c_call("store.set", key + "\n" + val)
+    if r == "1":
+        return 1
+    return 0
+
+def app_store_remove(key: str) -> int:
+    r = app_c_call("store.remove", key)
+    if r == "1":
+        return 1
+    return 0
+
+def app_store_clear() -> int:
+    r = app_c_call("store.clear", "")
+    if r == "1":
+        return 1
+    return 0
+
+# ============================================================================
+# 5. 剪贴板（需要 clipboard 权限）
+# ============================================================================
+
+def app_clipboard_get() -> str:
+    r = app_c_call("clipboard.get", "")
+    return r
+
+def app_clipboard_set(s: str) -> int:
+    r = app_c_call("clipboard.set", s)
+    if r == "1":
+        return 1
+    return 0
+
+# ============================================================================
+# 6. 沙箱文件（需要 fs 权限）
+#    路径相对于应用数据目录下的 files/；不允许以 / 开头或包含 .. 段。
+# ============================================================================
+
+def app_file_read(path: str) -> str:
+    r = app_c_call("fs.read", path)
+    return r
+
+def app_file_write(path: str, content: str) -> int:
+    r = app_c_call("fs.write", path + "\n" + content)
+    if r == "1":
+        return 1
+    return 0
+
+def app_file_exists(path: str) -> int:
+    r = app_c_call("fs.exists", path)
+    if r == "1":
+        return 1
+    return 0
+
+# 列出目录（"" 或 "." 表示 sandbox 根），返回换行分隔的名称列表
+def app_file_list(dir: str) -> str:
+    r = app_c_call("fs.list", dir)
+    return r
+
+def app_file_remove(path: str) -> int:
+    r = app_c_call("fs.remove", path)
+    if r == "1":
+        return 1
+    return 0
+
+# ============================================================================
+# 7. 通知与日志（notify 权限；日志不要求权限）
+# ============================================================================
+
+def app_notify(title: str, body: str) -> int:
+    r = app_c_call("notify", title + "\n" + body)
+    if r == "1":
+        return 1
+    return 0
+
+def app_log(msg: str) -> int:
+    r = app_c_call("app.log", msg)
+    if r == "1":
+        return 1
+    return 0

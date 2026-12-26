@@ -1,0 +1,1211 @@
+# Hi 标准库 —— http：HTTP/1.1 服务端协议栈 + 路由 + 中间件 + 线程池（0.2 #12）
+#
+# 分层（全部纯 Hi，双编译器 hi / hic 同一份源码、逐字一致）：
+#   1. 协议层：请求读取/解析（请求行、头、Content-Length、chunked、keep-alive、
+#      URL 解码、query / form-urlencoded、multipart）、响应构造与发送、流式 chunked 响应；
+#   2. 路由层：method + 路径模板（/users/:id、通配 *）匹配、路径参数、405 Allow 聚合；
+#   3. 中间件层：中间件是 fn(str)->str 的闭包，用包装 next 的方式组合（日志/鉴权/限流/错误兜底）；
+#   4. 并发层：固定 worker 线程池（N 个线程共享 accept）、连接超时与慢连接踢出、
+#      优雅退出（SIGTERM/SIGINT 或 http_server_stop()：停止 accept → 等待在途请求 → 关闭）。
+#
+# 设计约定（与 Hi 的内存/并发模型对齐）：
+#   - 请求 / 响应对象是原生 dict 句柄（键值均为字符串）；句柄在闭包 ABI 里按 str 传递，
+#     对 dict_* 内置函数完全等价。请求对象是**线程私有**的，随连接生命周期创建/释放。
+#   - 路由表是不可变字符串（每行 `METHOD|pattern|handler_id\n`），跨线程按值复制，天然无竞争。
+#   - 响应头集中在 "headers" 字符串（`Name: value\r\n` 序列），Content-Type 单独存 "ct"。
+#   - 优雅退出标志占用原子槽 1023（@hi_atomics[1023]，0=运行 1=停止）；其余 atomic_new
+#     从 0 递增分配，实际服务进程远不会用到 1023。
+
+extern "setsockopt" http_c_setsockopt(fd: i32, level: i32, optname: i32, optval: ptr, optlen: i32) -> i32
+extern "usleep" http_c_usleep(us: u32) -> i32
+extern "time" http_c_time(p: ptr) -> int
+extern "access" http_c_access(p: str, mode: i32) -> i32
+
+# ============================================================================
+# 1. 基础工具：字符串 / 时间 / socket 选项 / 编码
+# ============================================================================
+
+# 写 64 位小端整数（HTTP 超时 timeval 用）
+def http_put64(b: str, off: int, v: int) -> void:
+    i = 0
+    while i < 8:
+        byte_put(b, off + i, v % 256)
+        v = v / 256
+        i += 1
+    return
+
+# 设置 socket 接收/发送超时（毫秒）；成功返回 1
+def http_set_timeout(fd: int, ms: int) -> int:
+    if ms < 0:
+        ms = 0
+    buf = alloc_bytes(16)
+    i = 0
+    while i < 16:
+        byte_put(buf, i, 0)
+        i += 1
+    http_put64(buf, 0, ms / 1000)
+    http_put64(buf, 8, (ms % 1000) * 1000)
+    r1 = http_c_setsockopt(fd, 1, 20, buf, 16)
+    r2 = http_c_setsockopt(fd, 1, 21, buf, 16)
+    if r1 == 0 and r2 == 0:
+        return 1
+    return 0
+
+def http_sleep_ms(ms: int) -> void:
+    if ms > 0:
+        r = http_c_usleep(ms * 1000)
+    return
+
+def http_time_s() -> int:
+    return http_c_time(0)
+
+# 在 s 中从 start 起查找子串 needle 的下标，找不到返回 -1
+def http_find(s: str, needle: str, start: int) -> int:
+    n = len(s)
+    m = len(needle)
+    if m == 0:
+        return start
+    if start < 0:
+        start = 0
+    if m > n:
+        return -1
+    i = start
+    while i <= n - m:
+        ok = 1
+        j = 0
+        while j < m:
+            if byte(s, i + j) != byte(needle, j):
+                ok = 0
+                j = m
+            else:
+                j += 1
+        if ok == 1:
+            return i
+        i += 1
+    return -1
+
+def http_sub(s: str, start: int, cnt: int) -> str:
+    n = len(s)
+    if start < 0:
+        start = 0
+    if start > n:
+        start = n
+    if cnt < 0:
+        cnt = 0
+    if start + cnt > n:
+        cnt = n - start
+    out = alloc_bytes(cnt + 1)
+    i = 0
+    while i < cnt:
+        byte_put(out, i, byte(s, start + i))
+        i += 1
+    byte_put(out, cnt, 0)
+    return out
+
+def http_copy(s: str) -> str:
+    return http_sub(s, 0, len(s))
+
+def http_eq(a: str, b: str) -> bool:
+    la = len(a)
+    if la != len(b):
+        return false
+    i = 0
+    while i < la:
+        if byte(a, i) != byte(b, i):
+            return false
+        i += 1
+    return true
+
+def http_startswith(s: str, p: str) -> bool:
+    n = len(p)
+    if n > len(s):
+        return false
+    i = 0
+    while i < n:
+        if byte(s, i) != byte(p, i):
+            return false
+        i += 1
+    return true
+
+def http_contains(s: str, sub: str) -> bool:
+    return http_find(s, sub, 0) >= 0
+
+def http_lower(s: str) -> str:
+    n = len(s)
+    out = alloc_bytes(n + 1)
+    i = 0
+    while i < n:
+        c = byte(s, i)
+        if c >= 65 and c <= 90:
+            c = c + 32
+        byte_put(out, i, c)
+        i += 1
+    byte_put(out, n, 0)
+    return out
+
+def http_trim(s: str) -> str:
+    n = len(s)
+    a = 0
+    while a < n:
+        c = byte(s, a)
+        if c == 32 or c == 9 or c == 13 or c == 10:
+            a += 1
+        else:
+            b = n
+            while b > a:
+                c2 = byte(s, b - 1)
+                if c2 == 32 or c2 == 9 or c2 == 13 or c2 == 10:
+                    b -= 1
+                else:
+                    return http_sub(s, a, b - a)
+    return ""
+
+def http_is_digit(c: int) -> int:
+    if c >= 48 and c <= 57:
+        return 1
+    return 0
+
+def http_hexval(c: int) -> int:
+    if c >= 48 and c <= 57:
+        return c - 48
+    if c >= 65 and c <= 70:
+        return c - 55
+    if c >= 97 and c <= 102:
+        return c - 87
+    return -1
+
+def http_hexchar(v: int) -> int:
+    if v < 10:
+        return 48 + v
+    return 55 + v
+
+# 纯数字校验
+def http_is_number(s: str) -> int:
+    n = len(s)
+    if n == 0:
+        return 0
+    i = 0
+    while i < n:
+        if http_is_digit(byte(s, i)) == 0:
+            return 0
+        i += 1
+    return 1
+
+# URL 解码；plus=1 时 '+' 也还原为空格（query / form 规则）
+def http_url_decode(s: str, plus: int) -> str:
+    n = len(s)
+    out = alloc_bytes(n + 1)
+    o = 0
+    i = 0
+    while i < n:
+        c = byte(s, i)
+        if c == 37 and i + 2 < n:
+            h1 = http_hexval(byte(s, i + 1))
+            h2 = http_hexval(byte(s, i + 2))
+            if h1 >= 0 and h2 >= 0:
+                byte_put(out, o, h1 * 16 + h2)
+                o += 1
+                i += 3
+            else:
+                byte_put(out, o, c)
+                o += 1
+                i += 1
+        elif c == 43 and plus == 1:
+            byte_put(out, o, 32)
+            o += 1
+            i += 1
+        else:
+            byte_put(out, o, c)
+            o += 1
+            i += 1
+    byte_put(out, o, 0)
+    return out
+
+def http_url_decode_path(s: str) -> str:
+    return http_url_decode(s, 0)
+
+def http_url_decode_q(s: str) -> str:
+    return http_url_decode(s, 1)
+
+# URL 值编码（保留 A-Za-z0-9-_.~，其余 %HH）
+def http_url_encode(s: str) -> str:
+    n = len(s)
+    out = alloc_bytes(n * 3 + 1)
+    o = 0
+    i = 0
+    while i < n:
+        c = byte(s, i)
+        keep = 0
+        if c >= 65 and c <= 90:
+            keep = 1
+        if c >= 97 and c <= 122:
+            keep = 1
+        if c >= 48 and c <= 57:
+            keep = 1
+        if c == 45 or c == 95 or c == 46 or c == 126:
+            keep = 1
+        if keep == 1:
+            byte_put(out, o, c)
+            o += 1
+        else:
+            byte_put(out, o, 37)
+            byte_put(out, o + 1, http_hexchar(c / 16))
+            byte_put(out, o + 2, http_hexchar(c % 16))
+            o += 3
+        i += 1
+    byte_put(out, o, 0)
+    return out
+
+# 十六进制字符串（小写 chunk 长度用）
+def http_hex_str(v: int) -> str:
+    if v < 0:
+        v = 0
+    out = alloc_bytes(17)
+    if v == 0:
+        byte_put(out, 0, 48)
+        byte_put(out, 1, 0)
+        return out
+    tmp = alloc_bytes(17)
+    pos = 16
+    x = v
+    while x > 0:
+        d = x % 16
+        if d < 10:
+            byte_put(tmp, pos, 48 + d)
+        else:
+            byte_put(tmp, pos, 55 + d)
+        pos -= 1
+        x = x / 16
+    o = 0
+    k = pos + 1
+    while k < 17:
+        byte_put(out, o, byte(tmp, k))
+        o += 1
+        k += 1
+    byte_put(out, o, 0)
+    return out
+
+# ============================================================================
+# 2. 响应构造与发送
+# ============================================================================
+
+def http_reason(code: int) -> str:
+    if code == 200:
+        return "OK"
+    if code == 201:
+        return "Created"
+    if code == 204:
+        return "No Content"
+    if code == 301:
+        return "Moved Permanently"
+    if code == 302:
+        return "Found"
+    if code == 304:
+        return "Not Modified"
+    if code == 400:
+        return "Bad Request"
+    if code == 401:
+        return "Unauthorized"
+    if code == 403:
+        return "Forbidden"
+    if code == 404:
+        return "Not Found"
+    if code == 405:
+        return "Method Not Allowed"
+    if code == 408:
+        return "Request Timeout"
+    if code == 413:
+        return "Payload Too Large"
+    if code == 415:
+        return "Unsupported Media Type"
+    if code == 429:
+        return "Too Many Requests"
+    if code == 431:
+        return "Request Header Fields Too Large"
+    if code == 500:
+        return "Internal Server Error"
+    if code == 503:
+        return "Service Unavailable"
+    return "OK"
+
+# 新建响应对象：status 状态码，body 正文
+def http_resp_new(status: int, body: str) -> dict:
+    r: dict = dict_new(8)
+    r = dict_put(r, "status", i2s(status))
+    r = dict_put(r, "body", body)
+    r = dict_put(r, "headers", "")
+    r = dict_put(r, "ct", "text/plain; charset=utf-8")
+    return r
+
+def http_error(status: int, msg: str) -> dict:
+    return http_resp_new(status, msg)
+
+def http_resp_status(r: dict, status: int) -> dict:
+    return dict_put(r, "status", i2s(status))
+
+def http_resp_body(r: dict, body: str) -> dict:
+    return dict_put(r, "body", body)
+
+def http_resp_ct(r: dict, ct: str) -> dict:
+    return dict_put(r, "ct", ct)
+
+def http_resp_header(r: dict, name: str, value: str) -> dict:
+    old = dict_get(r, "headers")
+    line = concat(name, concat(": ", concat(value, "\r\n")))
+    return dict_put(r, "headers", concat(old, line))
+
+def http_resp_json(r: dict, json_text: str) -> dict:
+    r = dict_put(r, "ct", "application/json; charset=utf-8")
+    return dict_put(r, "body", json_text)
+
+def http_resp_html(r: dict, html: str) -> dict:
+    r = dict_put(r, "ct", "text/html; charset=utf-8")
+    return dict_put(r, "body", html)
+
+def http_resp_text(r: dict, text: str) -> dict:
+    r = dict_put(r, "ct", "text/plain; charset=utf-8")
+    return dict_put(r, "body", text)
+
+def http_content_type(path: str) -> str:
+    p = http_lower(path)
+    n = len(p)
+    if n >= 5 and http_eq(http_sub(p, n - 5, 5), ".html"):
+        return "text/html; charset=utf-8"
+    if n >= 4 and http_eq(http_sub(p, n - 4, 4), ".htm"):
+        return "text/html; charset=utf-8"
+    if n >= 4 and http_eq(http_sub(p, n - 4, 4), ".css"):
+        return "text/css; charset=utf-8"
+    if n >= 3 and http_eq(http_sub(p, n - 3, 3), ".js"):
+        return "application/javascript; charset=utf-8"
+    if n >= 5 and http_eq(http_sub(p, n - 5, 5), ".json"):
+        return "application/json; charset=utf-8"
+    if n >= 4 and http_eq(http_sub(p, n - 4, 4), ".svg"):
+        return "image/svg+xml"
+    if n >= 4 and http_eq(http_sub(p, n - 4, 4), ".png"):
+        return "image/png"
+    if n >= 4 and http_eq(http_sub(p, n - 4, 4), ".jpg"):
+        return "image/jpeg"
+    if n >= 5 and http_eq(http_sub(p, n - 5, 5), ".jpeg"):
+        return "image/jpeg"
+    if n >= 4 and http_eq(http_sub(p, n - 4, 4), ".txt"):
+        return "text/plain; charset=utf-8"
+    return "application/octet-stream"
+
+# 读取文件作为响应正文，并按扩展名推断 Content-Type
+def http_resp_file(r: dict, path: str) -> dict:
+    content = ""
+    if http_c_access(clone(path), 4) == 0:
+        content = read_file(clone(path))
+    r = dict_put(r, "body", content)
+    r = dict_put(r, "ct", http_content_type(path))
+    return r
+
+# 完整发送：处理部分写
+def http_send_all(fd: int, s: str) -> int:
+    n = len(s)
+    sent = 0
+    while sent < n:
+        piece = http_sub(s, sent, n - sent)
+        k = net_send(fd, piece)
+        if k <= 0:
+            return sent
+        sent += k
+    return sent
+
+# 发送响应对象（keep=1 保持连接，0 关闭）
+def http_send_response(fd: int, resp: dict, keep: int) -> int:
+    status = dict_get(resp, "status")
+    if len(status) == 0:
+        status = "200"
+    body = dict_get(resp, "body")
+    ct = dict_get(resp, "ct")
+    if len(ct) == 0:
+        ct = "text/plain; charset=utf-8"
+    extra = dict_get(resp, "headers")
+    sb: strbuf = strbuf_new(256)
+    sb = strbuf_append(sb, concat("HTTP/1.1 ", concat(status, concat(" ", concat(http_reason(s2i(status)), "\r\n")))))
+    sb = strbuf_append(sb, "Server: HiHTTP/0.2\r\n")
+    sb = strbuf_append(sb, concat("Content-Type: ", concat(ct, "\r\n")))
+    if len(extra) > 0:
+        sb = strbuf_append(sb, extra)
+    sb = strbuf_append(sb, concat("Content-Length: ", concat(i2s(len(body)), "\r\n")))
+    if keep == 1:
+        sb = strbuf_append(sb, "Connection: keep-alive\r\n")
+    else:
+        sb = strbuf_append(sb, "Connection: close\r\n")
+    sb = strbuf_append(sb, "\r\n")
+    sb = strbuf_append(sb, body)
+    n = http_send_all(fd, strbuf_str(sb))
+    strbuf_free(sb)
+    return n
+
+# ---- 流式响应（chunked）----
+def http_stream_begin(fd: int, status: int, ct: str) -> int:
+    sb: strbuf = strbuf_new(128)
+    sb = strbuf_append(sb, concat("HTTP/1.1 ", concat(i2s(status), concat(" ", concat(http_reason(status), "\r\n")))))
+    sb = strbuf_append(sb, "Server: HiHTTP/0.2\r\n")
+    sb = strbuf_append(sb, concat("Content-Type: ", concat(ct, "\r\n")))
+    sb = strbuf_append(sb, "Transfer-Encoding: chunked\r\n")
+    sb = strbuf_append(sb, "Connection: close\r\n\r\n")
+    n = http_send_all(fd, strbuf_str(sb))
+    strbuf_free(sb)
+    return n
+
+def http_stream_write(fd: int, chunk: str) -> int:
+    s = concat(http_hex_str(len(chunk)), concat("\r\n", concat(chunk, "\r\n")))
+    return http_send_all(fd, s)
+
+def http_stream_end(fd: int) -> int:
+    return http_send_all(fd, "0\r\n\r\n")
+
+# ============================================================================
+# 3. query / form / multipart 解析
+# ============================================================================
+
+# 从 query 串（a=1&b=2）取 key 的解码值，不存在返回空串
+def http_query_get(query: str, key: str) -> str:
+    n = len(query)
+    pos = 0
+    while pos < n:
+        amp = http_find(query, "&", pos)
+        if amp < 0:
+            amp = n
+        if amp > pos:
+            pair = http_sub(query, pos, amp - pos)
+            eq = http_find(pair, "=", 0)
+            if eq >= 0:
+                k = http_url_decode_q(http_sub(pair, 0, eq))
+                if http_eq(k, key):
+                    return http_url_decode_q(http_sub(pair, eq + 1, len(pair) - eq - 1))
+            else:
+                k = http_url_decode_q(pair)
+                if http_eq(k, key):
+                    return ""
+        pos = amp + 1
+    return ""
+
+def http_query_has(query: str, key: str) -> int:
+    v = http_query_get(query, key)
+    if len(v) > 0:
+        return 1
+    # 区分 "key="（空值但存在）与不存在
+    n = len(query)
+    pos = 0
+    while pos < n:
+        amp = http_find(query, "&", pos)
+        if amp < 0:
+            amp = n
+        if amp > pos:
+            pair = http_sub(query, pos, amp - pos)
+            eq = http_find(pair, "=", 0)
+            if eq >= 0:
+                if http_eq(http_url_decode_q(http_sub(pair, 0, eq)), key):
+                    return 1
+            else:
+                if http_eq(http_url_decode_q(pair), key):
+                    return 1
+        pos = amp + 1
+    return 0
+
+def http_req_method(req: dict) -> str:
+    return dict_get(req, "method")
+
+def http_req_path(req: dict) -> str:
+    return dict_get(req, "path")
+
+def http_req_query(req: dict) -> str:
+    return dict_get(req, "query")
+
+def http_req_body(req: dict) -> str:
+    return dict_get(req, "body")
+
+def http_req_header(req: dict, name: str) -> str:
+    k = concat("h:", http_lower(http_trim(name)))
+    return dict_get(req, k)
+
+def http_req_param(req: dict, name: str) -> str:
+    return http_query_get(dict_get(req, "params"), name)
+
+# form-urlencoded 取字段
+def http_form_get(req: dict, key: str) -> str:
+    return http_query_get(dict_get(req, "body"), key)
+
+# multipart/form-data：从 Content-Type 取 boundary
+def http_multipart_boundary(ct: str) -> str:
+    low = http_lower(ct)
+    p = http_find(low, "boundary=", 0)
+    if p < 0:
+        return ""
+    start = p + 9
+    rest = http_sub(ct, start, len(ct) - start)
+    semi = http_find(rest, ";", 0)
+    if semi >= 0:
+        rest = http_sub(rest, 0, semi)
+    rest = http_trim(rest)
+    if len(rest) >= 2:
+        if byte(rest, 0) == 34 and byte(rest, len(rest) - 1) == 34:
+            rest = http_sub(rest, 1, len(rest) - 2)
+    return rest
+
+# 取 multipart 中字段内容（文本字段或文件内容），找不到返回空串
+def http_multipart_get(body: str, ct: str, field: str) -> str:
+    boundary = http_multipart_boundary(ct)
+    if len(boundary) == 0:
+        return ""
+    delim = concat("--", boundary)
+    n = len(body)
+    pos = http_find(body, delim, 0)
+    if pos < 0:
+        return ""
+    pos = pos + len(delim)
+    mark = concat("name=\"", concat(field, "\""))
+    while pos < n:
+        if pos + 1 < n and byte(body, pos) == 45 and byte(body, pos + 1) == 45:
+            return ""
+        if pos + 1 < n and byte(body, pos) == 13 and byte(body, pos + 1) == 10:
+            pos += 2
+        nxt = http_find(body, concat("\r\n--", boundary), pos)
+        if nxt < 0:
+            nxt = n
+        part = http_sub(body, pos, nxt - pos)
+        hb = http_find(part, "\r\n\r\n", 0)
+        if hb >= 0:
+            pheaders = http_sub(part, 0, hb)
+            if http_find(pheaders, mark, 0) >= 0:
+                return http_sub(part, hb + 4, len(part) - hb - 4)
+        pos = nxt + 2 + len(delim)
+    return ""
+
+# 取 multipart 中文件字段的 filename，找不到返回空串
+def http_multipart_filename(body: str, ct: str, field: str) -> str:
+    boundary = http_multipart_boundary(ct)
+    if len(boundary) == 0:
+        return ""
+    delim = concat("--", boundary)
+    n = len(body)
+    pos = http_find(body, delim, 0)
+    if pos < 0:
+        return ""
+    pos = pos + len(delim)
+    mark = concat("name=\"", concat(field, "\""))
+    while pos < n:
+        if pos + 1 < n and byte(body, pos) == 45 and byte(body, pos + 1) == 45:
+            return ""
+        if pos + 1 < n and byte(body, pos) == 13 and byte(body, pos + 1) == 10:
+            pos += 2
+        nxt = http_find(body, concat("\r\n--", boundary), pos)
+        if nxt < 0:
+            nxt = n
+        part = http_sub(body, pos, nxt - pos)
+        hb = http_find(part, "\r\n\r\n", 0)
+        if hb >= 0:
+            pheaders = http_sub(part, 0, hb)
+            if http_find(pheaders, mark, 0) >= 0:
+                fp = http_find(pheaders, "filename=\"", 0)
+                if fp >= 0:
+                    start = fp + 10
+                    rest = http_sub(pheaders, start, len(pheaders) - start)
+                    endq = http_find(rest, "\"", 0)
+                    if endq >= 0:
+                        return http_sub(rest, 0, endq)
+                    return rest
+        pos = nxt + 2 + len(delim)
+    return ""
+
+# ============================================================================
+# 4. 请求读取与解析
+# ============================================================================
+
+def http_bad_req(status: int) -> dict:
+    d: dict = dict_new(8)
+    d = dict_put(d, "ok", "0")
+    d = dict_put(d, "status", i2s(status))
+    d = dict_put(d, "body", "")
+    d = dict_put(d, "leftover", "")
+    d = dict_put(d, "keep", "0")
+    return d
+
+# 解析头部块（不含结尾空行）：返回带 ok/status/method/path/query/version/headers/keep/clen/chunked 的 dict
+def http_parse_header_block(hdr: str) -> dict:
+    req: dict = dict_new(16)
+    req = dict_put(req, "ok", "0")
+    req = dict_put(req, "status", "400")
+    req = dict_put(req, "method", "")
+    req = dict_put(req, "target", "")
+    req = dict_put(req, "path", "")
+    req = dict_put(req, "query", "")
+    req = dict_put(req, "version", "")
+    req = dict_put(req, "params", "")
+    req = dict_put(req, "keep", "0")
+    req = dict_put(req, "clen", "-1")
+    req = dict_put(req, "chunked", "0")
+    n = len(hdr)
+    le = http_find(hdr, "\r\n", 0)
+    if le < 0:
+        le = n
+    rl = http_sub(hdr, 0, le)
+    sp1 = http_find(rl, " ", 0)
+    if sp1 <= 0:
+        return req
+    rest1 = http_sub(rl, sp1 + 1, len(rl) - sp1 - 1)
+    sp2 = http_find(rest1, " ", 0)
+    if sp2 <= 0:
+        return req
+    method = http_sub(rl, 0, sp1)
+    target = http_sub(rest1, 0, sp2)
+    version = http_sub(rest1, sp2 + 1, len(rest1) - sp2 - 1)
+    if len(method) == 0 or len(target) == 0:
+        return req
+    if http_startswith(version, "HTTP/1.") == false:
+        return req
+    qi = http_find(target, "?", 0)
+    path_s = ""
+    query = ""
+    if qi >= 0:
+        path_s = http_sub(target, 0, qi)
+        query = http_sub(target, qi + 1, len(target) - qi - 1)
+    else:
+        path_s = http_copy(target)
+    req = dict_put(req, "method", method)
+    req = dict_put(req, "target", http_copy(target))
+    req = dict_put(req, "path", http_url_decode_path(path_s))
+    req = dict_put(req, "query", query)
+    req = dict_put(req, "version", version)
+    # 解析头部行
+    pos = le + 2
+    while pos < n:
+        nl = http_find(hdr, "\r\n", pos)
+        if nl < 0:
+            nl = n
+        if nl > pos:
+            line = http_sub(hdr, pos, nl - pos)
+            colon = http_find(line, ":", 0)
+            if colon > 0:
+                nm = http_trim(http_lower(http_sub(line, 0, colon)))
+                val = http_trim(http_sub(line, colon + 1, len(line) - colon - 1))
+                if len(nm) > 0:
+                    req = dict_put(req, concat("h:", nm), val)
+        pos = nl + 2
+    # Content-Length
+    clv = dict_get(req, "h:content-length")
+    if len(clv) > 0:
+        if http_is_number(clv) == 0:
+            req = dict_put(req, "status", "400")
+            return req
+        req = dict_put(req, "clen", clv)
+    # Transfer-Encoding
+    te = http_lower(dict_get(req, "h:transfer-encoding"))
+    if http_contains(te, "chunked"):
+        req = dict_put(req, "chunked", "1")
+    # keep-alive
+    conn = http_lower(dict_get(req, "h:connection"))
+    keep = 1
+    if http_startswith(version, "HTTP/1.0"):
+        keep = 0
+        if http_contains(conn, "keep-alive"):
+            keep = 1
+    if http_contains(conn, "close"):
+        keep = 0
+    req = dict_put(req, "keep", i2s(keep))
+    req = dict_put(req, "ok", "1")
+    req = dict_put(req, "status", "200")
+    return req
+
+# chunked 解码：返回 dict {"state": ok/more/bad, "body": 解码正文, "consumed": 已消费字节数}
+def http_mk_decode(state: str, body: str, consumed: int) -> dict:
+    d: dict = dict_new(4)
+    d = dict_put(d, "state", state)
+    d = dict_put(d, "body", body)
+    d = dict_put(d, "consumed", i2s(consumed))
+    return d
+
+def http_chunk_decode(raw: str) -> dict:
+    n = len(raw)
+    pos = 0
+    out: strbuf = strbuf_new(64)
+    while true:
+        nl = http_find(raw, "\r\n", pos)
+        if nl < 0:
+            strbuf_free(out)
+            return http_mk_decode("more", "", 0)
+        line = http_sub(raw, pos, nl - pos)
+        semi = http_find(line, ";", 0)
+        if semi >= 0:
+            line = http_sub(line, 0, semi)
+        line = http_trim(line)
+        if len(line) == 0:
+            strbuf_free(out)
+            return http_mk_decode("bad", "", 0)
+        size = 0
+        okhex = 1
+        i = 0
+        while i < len(line):
+            hv = http_hexval(byte(line, i))
+            if hv < 0:
+                okhex = 0
+                i = len(line)
+            else:
+                size = size * 16 + hv
+                if size > 2000000000:
+                    okhex = 0
+                    i = len(line)
+                else:
+                    i += 1
+        if okhex == 0:
+            strbuf_free(out)
+            return http_mk_decode("bad", "", 0)
+        if size == 0:
+            # 最后一个块：0\r\n [trailer...\r\n] \r\n
+            p = nl + 2
+            if p + 1 < n and byte(raw, p) == 13 and byte(raw, p + 1) == 10:
+                body = http_copy(strbuf_str(out))
+                strbuf_free(out)
+                return http_mk_decode("ok", body, p + 2)
+            tpos = p
+            done = 0
+            while tpos < n and done == 0:
+                tnl = http_find(raw, "\r\n", tpos)
+                if tnl < 0:
+                    strbuf_free(out)
+                    return http_mk_decode("more", "", 0)
+                if tnl == tpos:
+                    body = http_copy(strbuf_str(out))
+                    strbuf_free(out)
+                    done = 1
+                    return http_mk_decode("ok", body, tnl + 2)
+                tpos = tnl + 2
+            strbuf_free(out)
+            return http_mk_decode("more", "", 0)
+        data_start = nl + 2
+        if data_start + size + 2 > n:
+            strbuf_free(out)
+            return http_mk_decode("more", "", 0)
+        if byte(raw, data_start + size) != 13 or byte(raw, data_start + size + 1) != 10:
+            strbuf_free(out)
+            return http_mk_decode("bad", "", 0)
+        seg = http_sub(raw, data_start, size)
+        out = strbuf_append(out, seg)
+        pos = data_start + size + 2
+    return http_mk_decode("bad", "", 0)
+
+# 纯内存解析完整请求（离线测试 / 示例用）
+def http_parse_request(raw: str) -> dict:
+    hdr_end = http_find(raw, "\r\n\r\n", 0)
+    if hdr_end < 0:
+        return http_bad_req(400)
+    hdr = http_sub(raw, 0, hdr_end)
+    req = http_parse_header_block(hdr)
+    if dict_get(req, "ok") != "1":
+        return req
+    body_start = hdr_end + 4
+    rest = http_sub(raw, body_start, len(raw) - body_start)
+    if dict_get(req, "chunked") == "1":
+        dec = http_chunk_decode(rest)
+        if dict_get(dec, "state") != "ok":
+            return http_bad_req(400)
+        body = dict_get(dec, "body")
+        consumed = s2i(dict_get(dec, "consumed"))
+        req = dict_put(req, "body", body)
+        req = dict_put(req, "leftover", http_sub(rest, consumed, len(rest) - consumed))
+        return req
+    clen = s2i(dict_get(req, "clen"))
+    if clen >= 0:
+        if len(rest) < clen:
+            return http_bad_req(400)
+        req = dict_put(req, "body", http_sub(rest, 0, clen))
+        req = dict_put(req, "leftover", http_sub(rest, clen, len(rest) - clen))
+        return req
+    req = dict_put(req, "body", "")
+    req = dict_put(req, "leftover", rest)
+    return req
+
+# 从 strbuf 中切一段副本
+def http_sbuf_slice(sb: strbuf, start: int, cnt: int) -> str:
+    return http_sub(strbuf_str(sb), start, cnt)
+
+# 从 socket 读取一个完整请求；连接正常关闭且无数据时返回 ok=0/status=0
+def http_read_request(fd: int, leftover: str, timeout_ms: int, max_body: int, max_header: int) -> dict:
+    t0 = http_time_s()
+    sb: strbuf = strbuf_new(256)
+    if len(leftover) > 0:
+        sb = strbuf_append(sb, leftover)
+    hdr_end = -1
+    while hdr_end < 0:
+        hdr_end = http_find(strbuf_str(sb), "\r\n\r\n", 0)
+        if hdr_end >= 0:
+            if hdr_end > max_header:
+                strbuf_free(sb)
+                return http_bad_req(431)
+        else:
+            if strbuf_len(sb) > max_header:
+                strbuf_free(sb)
+                return http_bad_req(431)
+            now = http_time_s()
+            if now - t0 > timeout_ms / 1000 + 1:
+                strbuf_free(sb)
+                return http_bad_req(408)
+            chunk = net_recv(fd, 4096)
+            if len(chunk) == 0:
+                if strbuf_len(sb) == 0:
+                    strbuf_free(sb)
+                    return http_bad_req(0)
+                strbuf_free(sb)
+                return http_bad_req(400)
+            sb = strbuf_append(sb, chunk)
+            free_str(chunk)
+    hdr = http_sbuf_slice(sb, 0, hdr_end)
+    req = http_parse_header_block(hdr)
+    if dict_get(req, "ok") != "1":
+        st = dict_get(req, "status")
+        code = s2i(st)
+        strbuf_free(sb)
+        return http_bad_req(code)
+    body_start = hdr_end + 4
+    if dict_get(req, "chunked") == "1":
+        state = ""
+        body = ""
+        consumed = 0
+        while state != "ok":
+            raw_body = http_sbuf_slice(sb, body_start, strbuf_len(sb) - body_start)
+            if len(raw_body) > max_body + 65536:
+                strbuf_free(sb)
+                return http_bad_req(413)
+            dec = http_chunk_decode(raw_body)
+            state = dict_get(dec, "state")
+            if state == "bad":
+                strbuf_free(sb)
+                return http_bad_req(400)
+            if state == "ok":
+                body = dict_get(dec, "body")
+                consumed = s2i(dict_get(dec, "consumed"))
+            else:
+                now = http_time_s()
+                if now - t0 > timeout_ms / 1000 + 1:
+                    strbuf_free(sb)
+                    return http_bad_req(408)
+                chunk = net_recv(fd, 4096)
+                if len(chunk) == 0:
+                    strbuf_free(sb)
+                    return http_bad_req(400)
+                sb = strbuf_append(sb, chunk)
+                free_str(chunk)
+        if len(body) > max_body:
+            strbuf_free(sb)
+            return http_bad_req(413)
+        leftover = http_sbuf_slice(sb, body_start + consumed, strbuf_len(sb) - body_start - consumed)
+        req = dict_put(req, "body", body)
+        req = dict_put(req, "leftover", leftover)
+        strbuf_free(sb)
+        return req
+    clen = s2i(dict_get(req, "clen"))
+    if clen > max_body:
+        strbuf_free(sb)
+        return http_bad_req(413)
+    if clen >= 0:
+        while strbuf_len(sb) < body_start + clen:
+            now = http_time_s()
+            if now - t0 > timeout_ms / 1000 + 1:
+                strbuf_free(sb)
+                return http_bad_req(408)
+            chunk = net_recv(fd, 4096)
+            if len(chunk) == 0:
+                strbuf_free(sb)
+                return http_bad_req(400)
+            sb = strbuf_append(sb, chunk)
+            free_str(chunk)
+        body = http_sbuf_slice(sb, body_start, clen)
+        leftover = http_sbuf_slice(sb, body_start + clen, strbuf_len(sb) - body_start - clen)
+        req = dict_put(req, "body", body)
+        req = dict_put(req, "leftover", leftover)
+        strbuf_free(sb)
+        return req
+    leftover = http_sbuf_slice(sb, body_start, strbuf_len(sb) - body_start)
+    req = dict_put(req, "body", "")
+    req = dict_put(req, "leftover", leftover)
+    strbuf_free(sb)
+    return req
+
+# ============================================================================
+# 5. 路由：表（字符串）+ 路径模板匹配
+# ============================================================================
+
+def http_router_add(table: str, method: str, pattern: str, handler_id: str) -> str:
+    rec = concat(method, concat("|", concat(pattern, concat("|", concat(handler_id, "\n")))))
+    return concat(table, rec)
+
+# 路径模板匹配：支持字面量段、:name 参数段、* 通配（吸收剩余路径）
+# 返回 dict：found / params（url 编码的 k=v&...）
+def http_path_match(pattern: str, path: str) -> dict:
+    res: dict = dict_new(4)
+    res = dict_put(res, "found", "0")
+    res = dict_put(res, "params", "")
+    plen = len(pattern)
+    slen = len(path)
+    if plen == 0 or slen == 0:
+        return res
+    if byte(pattern, 0) != 47 or byte(path, 0) != 47:
+        return res
+    if plen == 1:
+        if slen == 1:
+            res = dict_put(res, "found", "1")
+        return res
+    pbuf: strbuf = strbuf_new(64)
+    ok = 1
+    done = 0
+    matched = 0
+    ppos = 1
+    spos = 1
+    while done == 0:
+        if ok == 0:
+            done = 1
+        elif ppos > plen:
+            done = 1
+            if spos > slen:
+                matched = 1
+        elif spos > slen:
+            ok = 0
+        else:
+            pnext = http_find(pattern, "/", ppos)
+            if pnext < 0:
+                pnext = plen
+            pseg = http_sub(pattern, ppos, pnext - ppos)
+            if http_eq(pseg, "*"):
+                wc = ""
+                if spos < slen:
+                    wc = http_sub(path, spos, slen - spos)
+                if len(wc) > 0:
+                    if strbuf_len(pbuf) > 0:
+                        pbuf = strbuf_append(pbuf, "&")
+                    pbuf = strbuf_append(pbuf, "wildcard=")
+                    pbuf = strbuf_append(pbuf, http_url_encode(wc))
+                matched = 1
+                done = 1
+            else:
+                snext = http_find(path, "/", spos)
+                if snext < 0:
+                    snext = slen
+                sseg = http_sub(path, spos, snext - spos)
+                if len(pseg) > 0 and byte(pseg, 0) == 58:
+                    if len(sseg) == 0:
+                        ok = 0
+                    else:
+                        pname = http_sub(pseg, 1, len(pseg) - 1)
+                        if strbuf_len(pbuf) > 0:
+                            pbuf = strbuf_append(pbuf, "&")
+                        pbuf = strbuf_append(pbuf, http_url_encode(pname))
+                        pbuf = strbuf_append(pbuf, "=")
+                        pbuf = strbuf_append(pbuf, http_url_encode(sseg))
+                        ppos = pnext + 1
+                        spos = snext + 1
+                else:
+                    if http_eq(pseg, sseg) == false:
+                        ok = 0
+                    else:
+                        ppos = pnext + 1
+                        spos = snext + 1
+    if matched == 1:
+        res = dict_put(res, "found", "1")
+        res = dict_put(res, "params", http_copy(strbuf_str(pbuf)))
+    strbuf_free(pbuf)
+    return res
+
+def http_in_csv(csv: str, tok: str) -> int:
+    n = len(csv)
+    pos = 0
+    while pos <= n:
+        c = http_find(csv, ",", pos)
+        if c < 0:
+            c = n
+        seg = http_sub(csv, pos, c - pos)
+        if http_eq(seg, tok):
+            return 1
+        pos = c + 1
+        if c == n:
+            return 0
+    return 0
+
+# 路由匹配：返回 dict found/id/pattern/params/allow/status
+def http_route_match(table: str, method: str, path: str) -> dict:
+    best: dict = dict_new(8)
+    best = dict_put(best, "found", "0")
+    best = dict_put(best, "id", "")
+    best = dict_put(best, "pattern", "")
+    best = dict_put(best, "params", "")
+    best = dict_put(best, "allow", "")
+    best = dict_put(best, "status", "404")
+    allow = ""
+    n = len(table)
+    pos = 0
+    while pos < n:
+        nl = http_find(table, "\n", pos)
+        if nl < 0:
+            nl = n
+        if nl > pos:
+            line = http_sub(table, pos, nl - pos)
+            f1 = http_find(line, "|", 0)
+            f2 = -1
+            if f1 >= 0:
+                f2 = http_find(line, "|", f1 + 1)
+            if f1 > 0 and f2 > f1:
+                rm = http_sub(line, 0, f1)
+                rp = http_sub(line, f1 + 1, f2 - f1 - 1)
+                rid = http_sub(line, f2 + 1, len(line) - f2 - 1)
+                pm = http_path_match(rp, path)
+                if dict_get(pm, "found") == "1":
+                    if http_eq(rm, method):
+                        if dict_get(best, "found") == "0":
+                            best = dict_put(best, "found", "1")
+                            best = dict_put(best, "id", rid)
+                            best = dict_put(best, "pattern", rp)
+                            best = dict_put(best, "params", dict_get(pm, "params"))
+                            best = dict_put(best, "status", "200")
+                    else:
+                        if http_in_csv(allow, rm) == 0:
+                            if len(allow) > 0:
+                                allow = concat(allow, ",")
+                            allow = concat(allow, rm)
+        pos = nl + 1
+    if dict_get(best, "found") == "0" and len(allow) > 0:
+        best = dict_put(best, "status", "405")
+        best = dict_put(best, "allow", allow)
+    return best
+
+# 路由分发：命中则调用 handler(id, req) -> resp；否则生成 404/405 响应
+def http_dispatch(routes: str, handler: fn(str, str) -> str, req: dict) -> dict:
+    method = dict_get(req, "method")
+    path = dict_get(req, "path")
+    m = http_route_match(routes, method, path)
+    if dict_get(m, "found") == "1":
+        rid = dict_get(m, "id")
+        req = dict_put(req, "params", dict_get(m, "params"))
+        req = dict_put(req, "route", dict_get(m, "pattern"))
+        f = handler
+        resp: dict = f(rid, req)
+        return resp
+    st = s2i(dict_get(m, "status"))
+    if st == 405:
+        resp = http_error(405, "Method Not Allowed")
+        resp = http_resp_header(resp, "Allow", dict_get(m, "allow"))
+        return resp
+    return http_error(404, "Not Found")
+
+# ============================================================================
+# 6. 服务器：线程池 + 连接循环 + 优雅退出
+# ============================================================================
+
+struct HttpApp:
+    mw: fn(str) -> str
+
+def http_app(mw: fn(str) -> str) -> HttpApp:
+    return HttpApp(mw)
+
+# 中间件“继续”：返回一个状态为 0 的占位响应
+def http_mw_continue() -> dict:
+    return http_resp_new(0, "")
+
+def http_cfg_int(cfg: dict, key: str, dflt: int) -> int:
+    v = dict_get(cfg, key)
+    if len(v) == 0:
+        return dflt
+    return s2i(v)
+
+def http_server_config(port: int, workers: int, timeout_ms: int, max_body: int, max_header: int) -> dict:
+    c: dict = dict_new(8)
+    c = dict_put(c, "port", i2s(port))
+    c = dict_put(c, "workers", i2s(workers))
+    c = dict_put(c, "timeout_ms", i2s(timeout_ms))
+    c = dict_put(c, "max_body", i2s(max_body))
+    c = dict_put(c, "max_header", i2s(max_header))
+    return c
+
+# 请求优雅停止：设置原子停止槽（SIGTERM/SIGINT 处理器同样写此槽）
+def http_server_stop() -> int:
+    atomic_store(1023, 1)
+    return 0
+
+def http_server_stopping() -> int:
+    return atomic_load(1023)
+
+def http_server_reset_stop() -> int:
+    atomic_store(1023, 0)
+    return 0
+
+def http_wait_stop() -> int:
+    while atomic_load(1023) == 0:
+        http_sleep_ms(20)
+    return 0
+
+def http_conn_loop(fd: int, app: HttpApp, timeout_ms: int, max_body: int, max_header: int) -> int:
+    leftover = ""
+    while atomic_load(1023) == 0:
+        r = http_set_timeout(fd, timeout_ms)
+        req = http_read_request(fd, leftover, timeout_ms, max_body, max_header)
+        if dict_get(req, "ok") != "1":
+            st = dict_get(req, "status")
+            code = s2i(st)
+            if code > 0:
+                resp = http_error(code, http_reason(code))
+                http_send_response(fd, resp, 0)
+                dict_free(resp)
+            dict_free(req)
+            return 0
+        keep = 0
+        if dict_get(req, "keep") == "1" and atomic_load(1023) == 0:
+            keep = 1
+        mw = app.mw
+        resp: dict = mw(req)
+        http_send_response(fd, resp, keep)
+        leftover = http_copy(dict_get(req, "leftover"))
+        dict_free(req)
+        dict_free(resp)
+        if keep == 0:
+            return 0
+    return 0
+
+def http_worker_run(lfd: int, app: HttpApp, timeout_ms: int, max_body: int, max_header: int) -> int:
+    while atomic_load(1023) == 0:
+        cfd = net_accept(lfd)
+        if cfd >= 0:
+            r1 = http_set_timeout(cfd, timeout_ms)
+            r2 = http_conn_loop(cfd, app, timeout_ms, max_body, max_header)
+            r3 = net_close(cfd)
+        else:
+            http_sleep_ms(1)
+    return 0
+
+def http_pool_spawn(n: int, lfd: int, app: HttpApp, timeout_ms: int, max_body: int, max_header: int) -> int:
+    if n <= 0:
+        return http_wait_stop()
+    t = spawn http_worker_run(lfd, app, timeout_ms, max_body, max_header)
+    r = http_pool_spawn(n - 1, lfd, app, timeout_ms, max_body, max_header)
+    return join(t) + r
+
+# 启动服务（阻塞直到 stop）：Scalar 参数版本，可被 spawn 到后台线程
+def http_server_run_at(port: int, workers: int, timeout_ms: int, max_body: int, max_header: int, app: HttpApp) -> int:
+    if workers < 1:
+        workers = 1
+    if workers > 32:
+        workers = 32
+    if timeout_ms <= 0:
+        timeout_ms = 5000
+    if max_body <= 0:
+        max_body = 1048576
+    if max_header <= 0:
+        max_header = 16384
+    http_server_reset_stop()
+    r0 = sig_stop_install()
+    lfd = net_listen(port)
+    if lfd < 0:
+        return -1
+    r1 = http_set_timeout(lfd, 100)
+    r2 = http_pool_spawn(workers, lfd, app, timeout_ms, max_body, max_header)
+    r3 = net_close(lfd)
+    return r2
+
+def http_server_run(cfg: dict, app: HttpApp) -> int:
+    port = http_cfg_int(cfg, "port", 8080)
+    workers = http_cfg_int(cfg, "workers", 4)
+    timeout_ms = http_cfg_int(cfg, "timeout_ms", 5000)
+    max_body = http_cfg_int(cfg, "max_body", 1048576)
+    max_header = http_cfg_int(cfg, "max_header", 16384)
+    return http_server_run_at(port, workers, timeout_ms, max_body, max_header, app)

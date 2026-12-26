@@ -1,0 +1,272 @@
+# Hi 标准库 —— list：基于 [int] 的常用工具（用 Hi 语言编写）
+
+def sum(xs: [int]) -> int:
+    total = 0
+    for x in xs:
+        total += x
+    return total
+
+def max_list(xs: [int]) -> int:
+    best = xs[0]
+    for x in xs:
+        if x > best:
+            best = x
+    return best
+
+def min_list(xs: [int]) -> int:
+    best = xs[0]
+    for x in xs:
+        if x < best:
+            best = x
+    return best
+
+def contains(xs: [int], target: int) -> bool:
+    for x in xs:
+        if x == target:
+            return true
+    return false
+
+def count(xs: [int], target: int) -> int:
+    n = 0
+    for x in xs:
+        if x == target:
+            n += 1
+    return n
+
+# 所有元素之积
+def product(xs: [int]) -> int:
+    result = 1
+    for x in xs:
+        result *= x
+    return result
+
+# 平均值（float）：先转 float 再做浮点除法，避免整数截断
+def average(xs: [int]) -> float:
+    return f64(sum(clone(xs))) / f64(len(xs))
+
+# 查找元素首次出现的下标，未找到返回 -1
+def index_of(xs: [int], target: int) -> int:
+    i = 0
+    n = len(xs)
+    while i < n:
+        if xs[i] == target:
+            return i
+        i += 1
+    return -1
+
+# 反转列表，返回新列表（原列表被消费）
+def reverse(xs: [int]) -> [int]:
+    n = len(xs)
+    out: [int] = list_new(n)
+    i = 0
+    while i < n:
+        out[i] = xs[n - 1 - i]
+        i += 1
+    return out
+
+# 取子列表 [start, start+count)，返回新列表
+def slice(xs: [int], start: int, count: int) -> [int]:
+    n = len(xs)
+    if start < 0:
+        start = 0
+    if start > n:
+        start = n
+    if count < 0:
+        count = 0
+    if start + count > n:
+        count = n - start
+    out: [int] = list_new(count)
+    i = 0
+    while i < count:
+        out[i] = xs[start + i]
+        i += 1
+    return out
+
+# 连接两个列表，返回新列表（两者都被消费）
+def concat_list(a: [int], b: [int]) -> [int]:
+    la = len(a)
+    lb = len(b)
+    out: [int] = list_new(la + lb)
+    i = 0
+    while i < la:
+        out[i] = a[i]
+        i += 1
+    i = 0
+    while i < lb:
+        out[la + i] = b[i]
+        i += 1
+    return out
+
+# 列表转字符串，如 "[1, 2, 3]"，返回新分配串（调用方 free_str）
+# 每次 concat 都释放上一中间结果，避免泄漏
+def list_str(xs: [int]) -> str:
+    n = len(xs)
+    cur = alloc_bytes(1)
+    byte_put(cur, 0, 0)
+    nxt = concat(cur, "[")
+    free_str(cur)
+    cur = nxt
+    i = 0
+    while i < n:
+        if i > 0:
+            nxt = concat(cur, ", ")
+            free_str(cur)
+            cur = nxt
+        part = i2s(xs[i])
+        nxt = concat(cur, part)
+        free_str(cur)
+        free_str(part)
+        cur = nxt
+        i += 1
+    nxt = concat(cur, "]")
+    free_str(cur)
+    cur = nxt
+    return cur
+
+# —— v1.1 交付增强新增 ——
+
+# 首元素（空列表返回 0）
+def first(xs: [int]) -> int:
+    if len(xs) == 0:
+        return 0
+    return xs[0]
+
+# 末元素（空列表返回 0）
+def last(xs: [int]) -> int:
+    n = len(xs)
+    if n == 0:
+        return 0
+    return xs[n - 1]
+
+# 是否为空列表
+def is_empty(xs: [int]) -> bool:
+    return len(xs) == 0
+
+# 平方和
+def sum_squares(xs: [int]) -> int:
+    total = 0
+    for x in xs:
+        total += x * x
+    return total
+
+# —— 0.1.13 新增：插入 / 删除 / 截取 / 去重 / 轮转 / 下标 ——
+
+# 在第 i 个位置插入 v（i 越界收敛到首尾），返回新列表
+def insert_at(xs: [int], i: int, v: int) -> [int]:
+    n = len(xs)
+    if i < 0:
+        i = 0
+    if i > n:
+        i = n
+    out: [int] = list_new(n + 1)
+    k = 0
+    while k < i:
+        out[k] = xs[k]
+        k += 1
+    out[i] = v
+    k = i
+    while k < n:
+        out[k + 1] = xs[k]
+        k += 1
+    return out
+
+# 删除第 i 个元素，返回新列表（越界返回原样副本）
+def remove_at(xs: [int], i: int) -> [int]:
+    n = len(xs)
+    if i < 0 or i >= n:
+        return slice(clone(xs), 0, n)
+    out: [int] = list_new(n - 1)
+    k = 0
+    while k < i:
+        out[k] = xs[k]
+        k += 1
+    k = i + 1
+    while k < n:
+        out[k - 1] = xs[k]
+        k += 1
+    return out
+
+# 取前 n 个元素
+def take(xs: [int], n: int) -> [int]:
+    return slice(clone(xs), 0, n)
+
+# 丢弃前 n 个元素
+def drop(xs: [int], n: int) -> [int]:
+    total = len(xs)
+    if n < 0:
+        n = 0
+    if n > total:
+        n = total
+    return slice(clone(xs), n, total - n)
+
+# 循环左移 k 位，返回新列表
+def rotate_left(xs: [int], k: int) -> [int]:
+    n = len(xs)
+    if n <= 1:
+        return slice(clone(xs), 0, n)
+    k = k % n
+    if k < 0:
+        k += n
+    out: [int] = list_new(n)
+    i = 0
+    while i < n:
+        out[i] = xs[(i + k) % n]
+        i += 1
+    return out
+
+# 两个列表逐元素相加（长度取较短者），返回新列表
+def zip_add(a: [int], b: [int]) -> [int]:
+    n = len(a)
+    if len(b) < n:
+        n = len(b)
+    out: [int] = list_new(n)
+    i = 0
+    while i < n:
+        out[i] = a[i] + b[i]
+        i += 1
+    return out
+
+# 去重（保留首次出现顺序），返回新列表
+def unique(xs: [int]) -> [int]:
+    n = len(xs)
+    out: [int] = list_new(n)
+    cnt = 0
+    i = 0
+    while i < n:
+        seen = false
+        j = 0
+        while j < cnt:
+            if out[j] == xs[i]:
+                seen = true
+            j += 1
+        if seen == false:
+            out[cnt] = xs[i]
+            cnt += 1
+        i += 1
+    return slice(clone(out), 0, cnt)
+
+# 最小值下标（空列表返回 -1）
+def min_index(xs: [int]) -> int:
+    n = len(xs)
+    if n == 0:
+        return -1
+    best = 0
+    i = 1
+    while i < n:
+        if xs[i] < xs[best]:
+            best = i
+        i += 1
+    return best
+
+# 最大值下标（空列表返回 -1）
+def max_index(xs: [int]) -> int:
+    n = len(xs)
+    if n == 0:
+        return -1
+    best = 0
+    i = 1
+    while i < n:
+        if xs[i] > xs[best]:
+            best = i
+        i += 1
+    return best

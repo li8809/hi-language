@@ -1,0 +1,350 @@
+# Hi 标准库 —— dom：浏览器 Web 绑定层（0.2 第七步 #14 / 0.1.10）
+#
+# 仅在 WASM 目标（hi web build / hic web build）下可用；原生目标会因缺少 hi_web_* 符号链接失败。
+# 运行时实现在 runtime/web/hi_runtime.js（浏览器 DOM + Node 注入 document 均可）。
+#
+# 约定：
+#   - 元素用 int 句柄表示，0 表示不存在；字符串为 UTF-8 str。
+#   - 事件回调签名 fn(int) -> void，参数是触发事件的元素句柄（target），
+#     在回调里用 dom_value(el) / dom_attr(el, name) 读取状态。
+#   - 事件监听挂在元素上时，若元素随后被 innerHTML 替换会失效；列表/按钮交互建议用
+#     dom_on_delegate（或 stdlib/ui.hi 的 ui_on），监听根节点并做选择器匹配。
+
+# ============================================================================
+# 1. 外部符号声明（JS 侧实现见 runtime/web/hi_runtime.js）
+# ============================================================================
+
+extern "hi_web_query" dom_c_query(sel: str) -> i32
+extern "hi_web_query_count" dom_c_query_count(sel: str) -> i32
+extern "hi_web_query_nth" dom_c_query_nth(sel: str, idx: i32) -> i32
+extern "hi_web_by_id" dom_c_by_id(id: str) -> i32
+extern "hi_web_body" dom_c_body() -> i32
+extern "hi_web_create" dom_c_create(tag: str) -> i32
+
+extern "hi_web_text_get" dom_c_text_get(el: i32) -> str
+extern "hi_web_text_set" dom_c_text_set(el: i32, s: str) -> void
+extern "hi_web_html_get" dom_c_html_get(el: i32) -> str
+extern "hi_web_html_set" dom_c_html_set(el: i32, s: str) -> void
+
+extern "hi_web_attr_get" dom_c_attr_get(el: i32, name: str) -> str
+extern "hi_web_attr_set" dom_c_attr_set(el: i32, name: str, val: str) -> void
+extern "hi_web_attr_remove" dom_c_attr_remove(el: i32, name: str) -> void
+
+extern "hi_web_value_get" dom_c_value_get(el: i32) -> str
+extern "hi_web_value_set" dom_c_value_set(el: i32, s: str) -> void
+extern "hi_web_checked_get" dom_c_checked_get(el: i32) -> i32
+extern "hi_web_checked_set" dom_c_checked_set(el: i32, on: i32) -> void
+
+extern "hi_web_style_set" dom_c_style_set(el: i32, prop: str, val: str) -> void
+extern "hi_web_style_get" dom_c_style_get(el: i32, prop: str) -> str
+
+extern "hi_web_class_add" dom_c_class_add(el: i32, cls: str) -> void
+extern "hi_web_class_remove" dom_c_class_remove(el: i32, cls: str) -> void
+extern "hi_web_class_toggle" dom_c_class_toggle(el: i32, cls: str) -> i32
+extern "hi_web_class_has" dom_c_class_has(el: i32, cls: str) -> i32
+extern "hi_web_class_set" dom_c_class_set(el: i32, s: str) -> void
+
+extern "hi_web_append" dom_c_append(parent: i32, child: i32) -> i32
+extern "hi_web_prepend" dom_c_prepend(parent: i32, child: i32) -> i32
+extern "hi_web_remove" dom_c_remove(el: i32) -> void
+extern "hi_web_clear" dom_c_clear(el: i32) -> void
+extern "hi_web_parent" dom_c_parent(el: i32) -> i32
+extern "hi_web_focus" dom_c_focus(el: i32) -> void
+
+extern "hi_web_on" dom_c_on(el: i32, ev: str, __cb: fn(int) -> void) -> i32
+extern "hi_web_off" dom_c_off(el: i32, id: i32) -> void
+extern "hi_web_on_delegate" dom_c_on_delegate(root: i32, sel: str, ev: str, __cb: fn(int) -> void) -> i32
+
+extern "hi_web_storage_get" dom_c_storage_get(key: str, session: i32) -> str
+extern "hi_web_storage_set" dom_c_storage_set(key: str, val: str, session: i32) -> void
+extern "hi_web_storage_remove" dom_c_storage_remove(key: str, session: i32) -> void
+extern "hi_web_storage_clear" dom_c_storage_clear(session: i32) -> void
+
+extern "hi_web_fetch" dom_c_fetch(url: str, method: str, body: str, __cb: fn(int) -> void) -> i32
+extern "hi_web_fetch_status" dom_c_fetch_status(h: i32) -> i32
+extern "hi_web_fetch_text" dom_c_fetch_text(h: i32) -> str
+extern "hi_web_fetch_error" dom_c_fetch_error(h: i32) -> str
+extern "hi_web_fetch_header" dom_c_fetch_header(h: i32, name: str) -> str
+
+extern "hi_web_js_call" dom_c_js_call(name: str, arg: str) -> str
+extern "hi_web_js_call0" dom_c_js_call0(name: str) -> str
+extern "hi_web_js_eval" dom_c_js_eval(code: str) -> str
+extern "hi_web_log" dom_c_log(s: str) -> void
+
+extern "hi_web_timeout" dom_c_timeout(ms: i32, __cb: fn(int) -> void) -> i32
+extern "hi_web_clear_timeout" dom_c_clear_timeout(id: i32) -> void
+
+extern "hi_web_route_get" dom_c_route_get() -> str
+extern "hi_web_route_navigate" dom_c_route_navigate(path: str) -> void
+extern "hi_web_route_on" dom_c_route_on(__cb: fn(int) -> void) -> i32
+extern "hi_web_route_off" dom_c_route_off(id: i32) -> void
+
+# ============================================================================
+# 2. 查询与创建
+# ============================================================================
+
+def dom_query(sel: str) -> int:
+    r = dom_c_query(sel)
+    return r
+
+def dom_count(sel: str) -> int:
+    r = dom_c_query_count(sel)
+    return r
+
+def dom_nth(sel: str, idx: int) -> int:
+    r = dom_c_query_nth(sel, idx)
+    return r
+
+def dom_by_id(id: str) -> int:
+    r = dom_c_by_id(id)
+    return r
+
+def dom_body() -> int:
+    r = dom_c_body()
+    return r
+
+def dom_create(tag: str) -> int:
+    r = dom_c_create(tag)
+    return r
+
+# ============================================================================
+# 3. 内容 / 属性 / 表单值 / 样式 / class
+# ============================================================================
+
+def dom_text(el: int) -> str:
+    s = dom_c_text_get(el)
+    return s
+
+def dom_set_text(el: int, s: str) -> void:
+    dom_c_text_set(el, s)
+    return
+
+def dom_html(el: int) -> str:
+    s = dom_c_html_get(el)
+    return s
+
+def dom_set_html(el: int, s: str) -> void:
+    dom_c_html_set(el, s)
+    return
+
+def dom_attr(el: int, name: str) -> str:
+    s = dom_c_attr_get(el, name)
+    return s
+
+def dom_set_attr(el: int, name: str, val: str) -> void:
+    dom_c_attr_set(el, name, val)
+    return
+
+def dom_remove_attr(el: int, name: str) -> void:
+    dom_c_attr_remove(el, name)
+    return
+
+def dom_value(el: int) -> str:
+    s = dom_c_value_get(el)
+    return s
+
+def dom_set_value(el: int, val: str) -> void:
+    dom_c_value_set(el, val)
+    return
+
+def dom_checked(el: int) -> int:
+    r = dom_c_checked_get(el)
+    return r
+
+def dom_set_checked(el: int, on: int) -> void:
+    dom_c_checked_set(el, on)
+    return
+
+def dom_style(el: int, prop: str, val: str) -> void:
+    dom_c_style_set(el, prop, val)
+    return
+
+def dom_style_get(el: int, prop: str) -> str:
+    s = dom_c_style_get(el, prop)
+    return s
+
+def dom_add_class(el: int, cls: str) -> void:
+    dom_c_class_add(el, cls)
+    return
+
+def dom_remove_class(el: int, cls: str) -> void:
+    dom_c_class_remove(el, cls)
+    return
+
+def dom_toggle_class(el: int, cls: str) -> int:
+    r = dom_c_class_toggle(el, cls)
+    return r
+
+def dom_has_class(el: int, cls: str) -> int:
+    r = dom_c_class_has(el, cls)
+    return r
+
+def dom_set_class(el: int, cls: str) -> void:
+    dom_c_class_set(el, cls)
+    return
+
+# ============================================================================
+# 4. 节点操作
+# ============================================================================
+
+def dom_append(parent: int, child: int) -> int:
+    r = dom_c_append(parent, child)
+    return r
+
+def dom_prepend(parent: int, child: int) -> int:
+    r = dom_c_prepend(parent, child)
+    return r
+
+def dom_remove(el: int) -> void:
+    dom_c_remove(el)
+    return
+
+def dom_clear(el: int) -> void:
+    dom_c_clear(el)
+    return
+
+def dom_parent(el: int) -> int:
+    r = dom_c_parent(el)
+    return r
+
+def dom_focus(el: int) -> void:
+    dom_c_focus(el)
+    return
+
+# ============================================================================
+# 5. 事件
+# ============================================================================
+
+# 包装一层捕获闭包：始终把“闭包指针”交给 JS（不直接传非捕获函数指针）
+def dom_on(el: int, ev: str, __cb: fn(int) -> void) -> int:
+    w = fn(x: int) -> void: __cb(x)
+    r = dom_c_on(el, ev, w)
+    return r
+
+def dom_off(el: int, listener_id: int) -> void:
+    dom_c_off(el, listener_id)
+    return
+
+# 事件委托：监听 root 上的 ev，命中 selector 时用匹配元素的句柄调用 cb；
+# submit 事件自动 preventDefault（适合 SPA 表单）。
+def dom_on_delegate(root: int, sel: str, ev: str, __cb: fn(int) -> void) -> int:
+    w = fn(x: int) -> void: __cb(x)
+    r = dom_c_on_delegate(root, sel, ev, w)
+    return r
+
+def dom_on_click(el: int, __cb: fn(int) -> void) -> int:
+    return dom_on(el, "click", __cb)
+
+# ============================================================================
+# 6. 本地存储（localStorage / sessionStorage）
+# ============================================================================
+
+def dom_storage_get(key: str) -> str:
+    s = dom_c_storage_get(key, 0)
+    return s
+
+def dom_storage_set(key: str, val: str) -> void:
+    dom_c_storage_set(key, val, 0)
+    return
+
+def dom_storage_remove(key: str) -> void:
+    dom_c_storage_remove(key, 0)
+    return
+
+def dom_storage_clear() -> void:
+    dom_c_storage_clear(0)
+    return
+
+def dom_session_get(key: str) -> str:
+    s = dom_c_storage_get(key, 1)
+    return s
+
+def dom_session_set(key: str, val: str) -> void:
+    dom_c_storage_set(key, val, 1)
+    return
+
+def dom_session_remove(key: str) -> void:
+    dom_c_storage_remove(key, 1)
+    return
+
+def dom_session_clear() -> void:
+    dom_c_storage_clear(1)
+    return
+
+# ============================================================================
+# 7. fetch（Promise 用回调约定：cb(响应句柄) 在请求完成/失败后触发）
+# ============================================================================
+
+def dom_fetch(url: str, method: str, body: str, __cb: fn(int) -> void) -> int:
+    w = fn(x: int) -> void: __cb(x)
+    r = dom_c_fetch(url, method, body, w)
+    return r
+
+def dom_fetch_get(url: str, __cb: fn(int) -> void) -> int:
+    return dom_fetch(url, "GET", "", __cb)
+
+def dom_fetch_post(url: str, body: str, __cb: fn(int) -> void) -> int:
+    return dom_fetch(url, "POST", body, __cb)
+
+def dom_fetch_status(resp: int) -> int:
+    r = dom_c_fetch_status(resp)
+    return r
+
+def dom_fetch_text(resp: int) -> str:
+    s = dom_c_fetch_text(resp)
+    return s
+
+def dom_fetch_error(resp: int) -> str:
+    s = dom_c_fetch_error(resp)
+    return s
+
+def dom_fetch_header(resp: int, name: str) -> str:
+    s = dom_c_fetch_header(resp, name)
+    return s
+
+# ============================================================================
+# 8. JS 互操作 / 定时器 / 路由
+# ============================================================================
+
+# 调用全局函数（支持点分路径，如 "Math.sqrt"），参数与返回值都是字符串
+def dom_js_call(name: str, arg: str) -> str:
+    s = dom_c_js_call(name, arg)
+    return s
+
+def dom_js_call0(name: str) -> str:
+    s = dom_c_js_call0(name)
+    return s
+
+def dom_js_eval(code: str) -> str:
+    s = dom_c_js_eval(code)
+    return s
+
+def dom_log(s: str) -> void:
+    dom_c_log(s)
+    return
+
+def dom_timeout(ms: int, __cb: fn(int) -> void) -> int:
+    w = fn(x: int) -> void: __cb(x)
+    r = dom_c_timeout(ms, w)
+    return r
+
+def dom_clear_timeout(id: int) -> void:
+    dom_c_clear_timeout(id)
+    return
+
+def dom_route_get() -> str:
+    s = dom_c_route_get()
+    return s
+
+def dom_route_navigate(path: str) -> void:
+    dom_c_route_navigate(path)
+    return
+
+def dom_route_on(__cb: fn(int) -> void) -> int:
+    w = fn(x: int) -> void: __cb(x)
+    r = dom_c_route_on(w)
+    return r
+
+def dom_route_off(id: int) -> void:
+    dom_c_route_off(id)
+    return

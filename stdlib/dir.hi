@@ -1,0 +1,72 @@
+# Hi 标准库 —— dir：目录操作（用 Hi 语言编写）
+#
+# 借运行时垫片（runtime/hi_shim.c）做目录列取/创建/删除，POSIX 与 Windows 原生可用。
+# 返回串均为新分配串，调用方负责 free_str()。
+# 注意：所有权严格——concat 产生的中间串必须先用于拼接再释放，不可提前 free。
+
+extern "hi_shim_dir_list" dir_shim_list(path: str) -> str
+extern "hi_shim_mkdir_p" dir_shim_mkdir(p: str) -> int
+extern "hi_shim_remove_all" dir_shim_rm(p: str) -> int
+
+# 从换行分隔的缓冲中取第 n 行（0-based），返回新分配串
+def _line_nth(buf: str, n: int) -> str:
+    size = len(buf)
+    line = 0
+    start = 0
+    i = 0
+    while i <= size:
+        if i == size or byte(buf, i) == 10:
+            if line == n:
+                count = i - start
+                out = alloc_bytes(count + 1)
+                j = 0
+                while j < count:
+                    byte_put(out, j, byte(buf, start + j))
+                    j += 1
+                byte_put(out, count, 0)
+                return out
+            line += 1
+            start = i + 1
+        i += 1
+    out2 = alloc_bytes(1)
+    byte_put(out2, 0, 0)
+    return out2
+
+# 列出目录内容，返回换行分隔的文件名串（升序，条目后带换行；空目录/不存在返回空串）
+def dir_list(path: str) -> str:
+    return dir_shim_list(path)
+
+# 统计目录内条目数
+def dir_count(path: str) -> int:
+    data = dir_list(clone(path))
+    n = len(data)
+    count = 0
+    i = 0
+    while i < n:
+        if byte(data, i) == 10:
+            count += 1
+        i += 1
+    if n > 0:
+        if byte(data, n - 1) != 10:
+            count += 1
+    free_str(data)
+    return count
+
+# 取目录内第 n 个条目名（0-based），越界返回空串
+def dir_nth(path: str, n: int) -> str:
+    data = dir_list(clone(path))
+    out = _line_nth(clone(data), n)
+    free_str(data)
+    return out
+
+# 创建目录（含多级，等价 mkdir -p），返回 0 成功 / 1 失败
+def dir_make(path: str) -> int:
+    if dir_shim_mkdir(path) == 0:
+        return 0
+    return 1
+
+# 删除文件（也支持目录递归删除，等价 rm -f / rm -rf），返回 0 成功 / 1 失败
+def file_remove(path: str) -> int:
+    if dir_shim_rm(path) == 0:
+        return 0
+    return 1

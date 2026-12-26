@@ -1,0 +1,475 @@
+# Hi 标准库 —— url：URL 编码/解码、查询参数解析与 URL 结构拆分（对照 Python urllib.parse / Go net/url）
+#
+# 纯 Hi 自包含实现（不 use 其它 stdlib 模块，避免嵌套展开冲突）。
+# 约定：
+#   - quote/unquote 按 UTF-8 字节处理；quote_plus/unquote_plus 采用表单编码语义（空格 <-> '+'）。
+#   - 所有返回 str 的函数均返回新分配串，调用方负责 free_str()；形参不被修改也不被释放。
+#   - url_port：显式 :port 优先，缺省按 https/wss->443、http/ws->80 推导，未知返回 -1。
+#   - url_path：返回不含 query/fragment 的路径，空路径返回 "/"。
+
+# 子串 [start, start+cnt)，返回新分配串
+def _url_sub(s: str, start: int, cnt: int) -> str:
+    n = len(s)
+    st = start
+    c = cnt
+    if st < 0:
+        st = 0
+    if st > n:
+        st = n
+    if c < 0:
+        c = 0
+    if st + c > n:
+        c = n - st
+    out = alloc_bytes(c + 1)
+    i = 0
+    while i < c:
+        byte_put(out, i, byte(s, st + i))
+        i += 1
+    byte_put(out, c, 0)
+    return out
+
+def _url_eq(a: str, b: str) -> bool:
+    la = len(a)
+    lb = len(b)
+    if la != lb:
+        return false
+    i = 0
+    same = true
+    while i < la and same:
+        if byte(a, i) != byte(b, i):
+            same = false
+        i += 1
+    return same
+
+def _url_lower_byte(c: int) -> int:
+    if c >= 65 and c <= 90:
+        return c + 32
+    return c
+
+def _url_hex_val(c: int) -> int:
+    if c >= 48 and c <= 57:
+        return c - 48
+    if c >= 97 and c <= 102:
+        return c - 97 + 10
+    if c >= 65 and c <= 70:
+        return c - 65 + 10
+    return -1
+
+def _url_is_unreserved(c: int) -> bool:
+    if c >= 65 and c <= 90:
+        return true
+    if c >= 97 and c <= 122:
+        return true
+    if c >= 48 and c <= 57:
+        return true
+    if c == 45 or c == 95 or c == 46 or c == 126:
+        return true
+    return false
+
+def _url_encode_impl(s: str, plus: bool) -> str:
+    n = len(s)
+    out = alloc_bytes(n * 3 + 1)
+    w = 0
+    i = 0
+    hexch = "0123456789ABCDEF"
+    while i < n:
+        c = byte(s, i)
+        if plus and c == 32:
+            byte_put(out, w, 43)
+            w += 1
+        else:
+            if _url_is_unreserved(c):
+                byte_put(out, w, c)
+                w += 1
+            else:
+                byte_put(out, w, 37)
+                byte_put(out, w + 1, byte(hexch, c / 16))
+                byte_put(out, w + 2, byte(hexch, c % 16))
+                w += 3
+        i += 1
+    byte_put(out, w, 0)
+    return out
+
+# RFC 3986 percent-encode
+def url_quote(s: str) -> str:
+    return _url_encode_impl(s, false)
+
+# 表单编码（空格 -> '+'）
+def url_quote_plus(s: str) -> str:
+    return _url_encode_impl(s, true)
+
+# percent-decode：合法 %XX 解码，非法 '%' 原样保留
+def url_unquote(s: str) -> str:
+    n = len(s)
+    out = alloc_bytes(n + 1)
+    w = 0
+    i = 0
+    while i < n:
+        c = byte(s, i)
+        if c == 37 and i + 2 < n:
+            h1 = _url_hex_val(byte(s, i + 1))
+            h2 = _url_hex_val(byte(s, i + 2))
+            if h1 >= 0 and h2 >= 0:
+                byte_put(out, w, h1 * 16 + h2)
+                w += 1
+                i += 3
+            else:
+                byte_put(out, w, c)
+                w += 1
+                i += 1
+        else:
+            byte_put(out, w, c)
+            w += 1
+            i += 1
+    byte_put(out, w, 0)
+    return out
+
+# 表单解码（'+' -> 空格后 percent-decode）
+def url_unquote_plus(s: str) -> str:
+    n = len(s)
+    tmp = alloc_bytes(n + 1)
+    i = 0
+    while i < n:
+        c = byte(s, i)
+        if c == 43:
+            byte_put(tmp, i, 32)
+        else:
+            byte_put(tmp, i, c)
+        i += 1
+    byte_put(tmp, n, 0)
+    r = url_unquote(tmp)
+    free_str(tmp)
+    return r
+
+def _url_qstart(qs: str) -> int:
+    if len(qs) > 0 and byte(qs, 0) == 63:
+        return 1
+    return 0
+
+# query 中非空键值对（以 '&' 分隔）数量；支持带 '?' 前缀
+def url_query_count(qs: str) -> int:
+    n = len(qs)
+    st = _url_qstart(qs)
+    cnt = 0
+    i = st
+    while i <= n:
+        if i == n or byte(qs, i) == 38:
+            if i > st:
+                cnt += 1
+            st = i + 1
+        i += 1
+    return cnt
+
+# 第 idx 个非空键值对（0 基）的 [start, end)；越界返回 [-1, -1]
+def _url_pair_range(qs: str, idx: int) -> [int]:
+    n = len(qs)
+    res: [int] = list_new(2)
+    res[0] = -1
+    res[1] = -1
+    if idx < 0:
+        return res
+    st = _url_qstart(qs)
+    cur = 0
+    i = st
+    while i <= n:
+        if i == n or byte(qs, i) == 38:
+            if i > st:
+                if cur == idx:
+                    res[0] = st
+                    res[1] = i
+                    return res
+                cur += 1
+            st = i + 1
+        i += 1
+    return res
+
+# 第 idx 个键值对解码后的键名（表单语义 '+' 为空格，越界返回空串）
+def url_query_key(qs: str, idx: int) -> str:
+    r = _url_pair_range(qs, idx)
+    if r[0] < 0:
+        return _url_sub(qs, 0, 0)
+    eq = -1
+    i = r[0]
+    while i < r[1]:
+        if byte(qs, i) == 61:
+            eq = i
+            break
+        i += 1
+    endk = r[1]
+    if eq >= 0:
+        endk = eq
+    raw = _url_sub(qs, r[0], endk - r[0])
+    out = url_unquote_plus(raw)
+    free_str(raw)
+    return out
+
+# 指定键第一个匹配值的解码结果（表单语义，未找到返回空串）
+def url_query_get(qs: str, key: str) -> str:
+    n = len(qs)
+    st = _url_qstart(qs)
+    i = st
+    out = _url_sub(qs, 0, 0)
+    found = false
+    while i <= n and found == false:
+        if i == n or byte(qs, i) == 38:
+            if i > st:
+                eq = -1
+                j = st
+                while j < i:
+                    if byte(qs, j) == 61:
+                        eq = j
+                        break
+                    j += 1
+                endk = i
+                if eq >= 0:
+                    endk = eq
+                kraw = _url_sub(qs, st, endk - st)
+                kdec = url_unquote_plus(kraw)
+                free_str(kraw)
+                if _url_eq(kdec, key):
+                    found = true
+                    free_str(out)
+                    vraw = ""
+                    if eq >= 0:
+                        vraw = _url_sub(qs, eq + 1, i - eq - 1)
+                    else:
+                        vraw = _url_sub(qs, i, 0)
+                    out = url_unquote_plus(vraw)
+                    free_str(vraw)
+                free_str(kdec)
+            st = i + 1
+        i += 1
+    return out
+
+# authority（userinfo@host:port）起止 [start, end)；无 authority 时 start == end == 路径起点
+def _url_authority(s: str) -> [int]:
+    n = len(s)
+    res: [int] = list_new(2)
+    st = 0
+    # 查找第一个 ':'，且其后紧跟 "//" 才视为 scheme://
+    colon = -1
+    i = 0
+    while i < n:
+        c = byte(s, i)
+        if c == 58:
+            colon = i
+            break
+        if c == 47 or c == 63 or c == 35:
+            break
+        i += 1
+    if colon >= 0 and colon + 2 < n and byte(s, colon + 1) == 47 and byte(s, colon + 2) == 47:
+        st = colon + 3
+    res[0] = st
+    en = st
+    while en < n:
+        c = byte(s, en)
+        if c == 47 or c == 63 or c == 35:
+            break
+        en += 1
+    res[1] = en
+    return res
+
+# URL scheme（小写），无 scheme 返回空串
+def url_scheme(s: str) -> str:
+    n = len(s)
+    colon = -1
+    i = 0
+    while i < n:
+        c = byte(s, i)
+        if c == 58:
+            colon = i
+            break
+        if c == 47 or c == 63 or c == 35:
+            break
+        i += 1
+    if colon <= 0:
+        return _url_sub(s, 0, 0)
+    j = 0
+    while j < colon:
+        c = byte(s, j)
+        ok = false
+        if c >= 97 and c <= 122:
+            ok = true
+        if c >= 65 and c <= 90:
+            ok = true
+        if j > 0:
+            if c >= 48 and c <= 57:
+                ok = true
+            if c == 43 or c == 45 or c == 46:
+                ok = true
+        if ok == false:
+            return _url_sub(s, 0, 0)
+        j += 1
+    out = _url_sub(s, 0, colon)
+    i = 0
+    while i < colon:
+        byte_put(out, i, _url_lower_byte(byte(out, i)))
+        i += 1
+    return out
+
+# 主机名（小写，去 userinfo 与端口；IPv6 保留方括号）
+def url_host(s: str) -> str:
+    r = _url_authority(s)
+    st = r[0]
+    en = r[1]
+    at = -1
+    i = st
+    while i < en:
+        if byte(s, i) == 64:
+            at = i
+        i += 1
+    if at >= 0:
+        st = at + 1
+    endh = en
+    if st < en and byte(s, st) == 91:
+        j = st
+        close = -1
+        while j < en and close < 0:
+            if byte(s, j) == 93:
+                close = j
+            j += 1
+        if close >= 0:
+            endh = close + 1
+    else:
+        j = st
+        while j < en:
+            if byte(s, j) == 58:
+                endh = j
+                break
+            j += 1
+    out = _url_sub(s, st, endh - st)
+    i = 0
+    while i < endh - st:
+        byte_put(out, i, _url_lower_byte(byte(out, i)))
+        i += 1
+    return out
+
+# 端口（显式优先，缺省 https/wss=443 http/ws=80，未知 -1）
+def url_port(s: str) -> int:
+    r = _url_authority(s)
+    st = r[0]
+    en = r[1]
+    at = -1
+    i = st
+    while i < en:
+        if byte(s, i) == 64:
+            at = i
+        i += 1
+    if at >= 0:
+        st = at + 1
+    colon = -1
+    if st < en and byte(s, st) == 91:
+        j = st
+        while j < en:
+            if byte(s, j) == 93:
+                if j + 1 < en and byte(s, j + 1) == 58:
+                    colon = j + 1
+                break
+            j += 1
+    else:
+        j = st
+        while j < en:
+            if byte(s, j) == 58:
+                colon = j
+                break
+            j += 1
+    if colon >= 0 and colon + 1 < en:
+        port = 0
+        valid = true
+        k = colon + 1
+        while k < en:
+            c = byte(s, k)
+            if c < 48 or c > 57:
+                valid = false
+            else:
+                port = port * 10 + (c - 48)
+            k += 1
+        if valid:
+            return port
+    sch = url_scheme(s)
+    p = -1
+    if _url_eq(sch, "https") or _url_eq(sch, "wss"):
+        p = 443
+    else:
+        if _url_eq(sch, "http") or _url_eq(sch, "ws"):
+            p = 80
+    free_str(sch)
+    return p
+
+# 路径部分（不含 query/fragment），空路径返回 "/"
+def url_path(s: str) -> str:
+    n = len(s)
+    r = _url_authority(s)
+    st = r[1]
+    en = st
+    while en < n:
+        c = byte(s, en)
+        if c == 63 or c == 35:
+            break
+        en += 1
+    if en <= st:
+        return _url_sub("/", 0, 1)
+    return _url_sub(s, st, en - st)
+
+# 原始 query（不含 '?'，不 percent 解码），无则空串
+def url_query(s: str) -> str:
+    n = len(s)
+    i = 0
+    q = -1
+    while i < n:
+        c = byte(s, i)
+        if c == 35:
+            break
+        if c == 63:
+            q = i
+            break
+        i += 1
+    if q < 0:
+        return _url_sub(s, 0, 0)
+    en = q + 1
+    while en < n and byte(s, en) != 35:
+        en += 1
+    return _url_sub(s, q + 1, en - q - 1)
+
+# fragment（'#' 之后，不解码），无则空串
+def url_fragment(s: str) -> str:
+    n = len(s)
+    i = 0
+    f = -1
+    while i < n:
+        if byte(s, i) == 35:
+            f = i
+            break
+        i += 1
+    if f < 0:
+        return _url_sub(s, 0, 0)
+    return _url_sub(s, f + 1, n - f - 1)
+
+# 拼接 URL：scheme://host[:port]path[?query]；port<=0 省略端口；path 为空补 '/'
+def url_build(scheme: str, host: str, port: int, path: str, query: str) -> str:
+    a = concat(clone(scheme), "://")
+    b = concat(a, clone(host))
+    free_str(a)
+    if port > 0:
+        ps = i2s(port)
+        t1 = concat(b, ":")
+        t2 = concat(t1, ps)
+        free_str(b)
+        free_str(ps)
+        free_str(t1)
+        b = t2
+    pth = clone(path)
+    if len(pth) == 0:
+        free_str(pth)
+        pth = _url_sub("/", 0, 1)
+    t3 = concat(b, pth)
+    free_str(b)
+    free_str(pth)
+    b = t3
+    if len(query) > 0:
+        t4 = concat(b, "?")
+        t5 = concat(t4, query)
+        free_str(b)
+        free_str(t4)
+        b = t5
+    return b

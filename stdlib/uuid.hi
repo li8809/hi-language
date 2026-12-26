@@ -1,0 +1,45 @@
+# Hi 标准库 —— uuid：确定性 UUID 风格字符串（纯算法，双编译器一致）
+# 说明：无系统随机源，采用 xorshift 种子生成 32 位十六进制字符串。
+#       约定 8-4-4-4-12 分段（版本位固定 4）。同一 seed 两端完全一致。
+#       返回动态 str，调用方需 free_str。
+
+def _hexdigit(n: int) -> str:
+    d = n % 16
+    if d < 10:
+        return char(d + 48)
+    return char(d + 87)
+
+def _next32(seed: int) -> int:
+    x = seed & 4294967295
+    x = x ^ ((x << 13) & 4294967295)
+    x = x ^ ((x >> 17) & 4294967295)
+    x = x ^ ((x << 5) & 4294967295)
+    return x & 4294967295
+
+def _hexn(v: int, digits: int) -> str:
+    # 用反复取模生成 digits 位十六进制（低位在前，再由调用方拼接）。
+    s = ""
+    x = v
+    k = 0
+    while k < digits:
+        s = concat(_hexdigit(x % 16), s)
+        x = x / 16
+        k += 1
+    return s
+
+def uuid_from_seed(seed: int) -> str:
+    a = _next32(seed)
+    b = _next32(a)
+    c = _next32(b)
+    out = ""
+    out = concat(out, _hexn(a, 8))
+    out = concat(out, "-")
+    out = concat(out, _hexn(b % 65536, 4))
+    out = concat(out, "-4")
+    out = concat(out, _hexn(c % 4096, 3))
+    out = concat(out, "-")
+    out = concat(out, _hexn(a % 4096, 4))
+    out = concat(out, "-")
+    out = concat(out, _hexn(b, 8))
+    out = concat(out, _hexn(c % 65536, 4))
+    return out

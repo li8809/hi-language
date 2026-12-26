@@ -1,0 +1,178 @@
+# Hi 标准库 —— map：字符串键值容器（用 Hi 语言编写，v1.4）
+#
+# 设计：把 map 编码进一个字符串缓冲，格式为 "|key=value|key=value|..."。
+#   全部操作基于 byte()/concat()/alloc_bytes() 等编译器内置，不使用 [str] 数组
+#   （hic 自举后端不支持动态数组扩容与跨函数修改共享），因此 hi / hic 双编译器逐字一致。
+#   所有返回串均为新分配串，调用方负责 free_str()。
+#   约定：key 与 value 中不包含 '|'(124) 与 '='(61)；空 map 用空串 "" 表示。
+#
+# 函数一览：
+#   map_new()              -> str    新建空 map
+#   map_len(m)             -> int    键值对数量
+#   map_has(m, k)          -> bool   键是否存在
+#   map_get(m, k)          -> str    取键对应值（未找到返回空串）
+#   map_put(m, k, v)       -> str    设置键值（存在则覆盖），返回新 map
+#   map_del(m, k)          -> str    删除键，返回新 map
+#   map_get_or(m, k, d)    -> str    取键，不存在返回默认值副本
+#   map_str(m)             -> str    返回 m 的副本（便于打印）
+
+# ---------- 内部工具（纯函数，只读参数，返回标量） ----------
+
+def _m_empty() -> str:
+    s = alloc_bytes(1)
+    byte_put(s, 0, 0)
+    return s
+
+# 复制 s 的 [start, end) 为新串（借用 s）
+def _m_slice(s: str, start: int, end: int) -> str:
+    count = end - start
+    if count < 0:
+        count = 0
+    out = alloc_bytes(count + 1)
+    j = 0
+    while j < count:
+        byte_put(out, j, byte(s, start + j))
+        j += 1
+    byte_put(out, count, 0)
+    return out
+
+# 找 key k 对应记录的 value 起点下标；未找到返回 -1。
+# 每次调用 clone(m)、clone(k) 由调用方传入即可（本函数借用）。
+def _m_value_start(m: str, k: str) -> int:
+    n = len(m)
+    kl = len(k)
+    i = 0
+    while i < n:
+        if byte(m, i) != 124:          # '|'
+            i += 1
+        else:
+            ks = i + 1
+            eq = ks
+            while eq < n and byte(m, eq) != 61:   # '='
+                eq += 1
+            ve = eq + 1
+            while ve < n and byte(m, ve) != 124:
+                ve += 1
+            if eq - ks == kl:
+                matched = true
+                t = 0
+                while t < kl:
+                    if byte(m, ks + t) != byte(k, t):
+                        matched = false
+                    t += 1
+                if matched == true:
+                    return eq + 1
+            i = ve
+    return -1
+
+# 找 key k 记录的起点 '|' 下标；未找到返回 -1。
+def _m_record_start(m: str, k: str) -> int:
+    n = len(m)
+    kl = len(k)
+    i = 0
+    while i < n:
+        if byte(m, i) != 124:
+            i += 1
+        else:
+            ks = i + 1
+            eq = ks
+            while eq < n and byte(m, eq) != 61:
+                eq += 1
+            ve = eq + 1
+            while ve < n and byte(m, ve) != 124:
+                ve += 1
+            if eq - ks == kl:
+                matched = true
+                t = 0
+                while t < kl:
+                    if byte(m, ks + t) != byte(k, t):
+                        matched = false
+                    t += 1
+                if matched == true:
+                    return i
+            i = ve
+    return -1
+
+# 从 value 起点 vs 开始，找 value 终点（下一个 '|' 或串尾）
+def _m_value_end(m: str, vs: int) -> int:
+    n = len(m)
+    e = vs
+    while e < n and byte(m, e) != 124:
+        e += 1
+    return e
+
+# ---------- 公开 API ----------
+
+def map_new() -> str:
+    return _m_empty()
+
+def map_len(m: str) -> int:
+    n = len(m)
+    cnt = 0
+    i = 0
+    while i < n:
+        if byte(m, i) == 124:
+            cnt += 1
+        i += 1
+    return cnt
+
+def map_has(m: str, k: str) -> bool:
+    return _m_value_start(clone(m), clone(k)) >= 0
+
+def map_get(m: str, k: str) -> str:
+    vs = _m_value_start(clone(m), clone(k))
+    if vs < 0:
+        return _m_empty()
+    ve = _m_value_end(clone(m), vs)
+    return _m_slice(clone(m), vs, ve)
+
+def map_get_or(m: str, k: str, dflt: str) -> str:
+    vs = _m_value_start(clone(m), clone(k))
+    if vs < 0:
+        return _m_slice(clone(dflt), 0, len(dflt))
+    ve = _m_value_end(clone(m), vs)
+    return _m_slice(clone(m), vs, ve)
+
+# 设置键值：存在则覆盖其值，否则追加。返回新 map。
+def map_put(m: str, k: str, v: str) -> str:
+    vs = _m_value_start(clone(m), clone(k))
+    if vs >= 0:
+        ve = _m_value_end(clone(m), vs)
+        head = _m_slice(clone(m), 0, vs)
+        tail = _m_slice(clone(m), ve, len(m))
+        out = concat(head, v)
+        free_str(head)
+        tmp = concat(out, tail)
+        free_str(out)
+        free_str(tail)
+        return tmp
+    out = _m_slice(clone(m), 0, len(m))
+    tmp = concat(out, "|")
+    free_str(out)
+    out = tmp
+    tmp = concat(out, k)
+    free_str(out)
+    out = tmp
+    tmp = concat(out, "=")
+    free_str(out)
+    out = tmp
+    tmp = concat(out, v)
+    free_str(out)
+    return tmp
+
+# 删除键：移除其整条记录；返回新 map。
+def map_del(m: str, k: str) -> str:
+    rs = _m_record_start(clone(m), clone(k))
+    if rs < 0:
+        return _m_slice(clone(m), 0, len(m))
+    vs = _m_value_start(clone(m), clone(k))
+    ve = _m_value_end(clone(m), vs)
+    head = _m_slice(clone(m), 0, rs)
+    tail = _m_slice(clone(m), ve, len(m))
+    out = concat(head, tail)
+    free_str(head)
+    free_str(tail)
+    return out
+
+def map_str(m: str) -> str:
+    return _m_slice(clone(m), 0, len(m))

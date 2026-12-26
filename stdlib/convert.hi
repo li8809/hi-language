@@ -1,0 +1,148 @@
+# Hi 标准库 —— convert：类型转换与格式化辅助（用 Hi 语言编写）
+# 内置已提供 i2s(n)/s2i(s)，这里在其上构建更丰富的转换工具。
+
+# 整数转字符串（内置封装）
+def to_str(n: int) -> str:
+    return i2s(n)
+
+# 字符串转整数（内置封装）
+def to_int(s: str) -> int:
+    return s2i(s)
+
+# 布尔转字符串："true" / "false"，返回新分配串（调用方 free_str）
+def bool_str(b: bool) -> str:
+    if b:
+        return "true"
+    return "false"
+
+# 整数绝对值
+def int_abs(x: int) -> int:
+    if x < 0:
+        return -x
+    return x
+
+# 把 0..15 的数值转为十六进制字符的字节值
+def hex_digit(n: int) -> int:
+    if n < 10:
+        return 48 + n
+    return 87 + n
+
+# 整数转十六进制字符串（含 0x 前缀），返回新分配串
+def to_hex(n: int) -> str:
+    x = n
+    if x < 0:
+        x = -x
+    if x == 0:
+        return "0x0"
+    digits: [int] = list_new(16)
+    count = 0
+    while x > 0:
+        digits[count] = x % 16
+        x = x / 16
+        count += 1
+    total = count + 2
+    out = alloc_bytes(total + 1)
+    byte_put(out, 0, 48)
+    byte_put(out, 1, 120)
+    i = 0
+    while i < count:
+        byte_put(out, 2 + i, hex_digit(digits[count - 1 - i]))
+        i += 1
+    byte_put(out, total, 0)
+    return out
+
+# 拼接两个整数的字符串表示："a:b"，返回新分配串
+def pair_str(a: int, b: int) -> str:
+    sa = i2s(a)
+    sb = i2s(b)
+    colon = ":"
+    r = concat(concat(sa, colon), sb)
+    free_str(sa)
+    free_str(sb)
+    return r
+
+# —— v1.9.0 新增进制转换 ——
+
+# 整数转二进制字符串（正数的绝对值），返回新分配串
+def to_bin(n: int) -> str:
+    x = n
+    if x < 0:
+        x = -x
+    if x == 0:
+        return "0b0"
+    digits: [int] = list_new(64)
+    count = 0
+    while x > 0:
+        digits[count] = x % 2
+        x = x / 2
+        count += 1
+    total = count + 2
+    out = alloc_bytes(total + 1)
+    byte_put(out, 0, 48)
+    byte_put(out, 1, 98)
+    i = 0
+    while i < count:
+        byte_put(out, 2 + i, 48 + digits[count - 1 - i])
+        i += 1
+    byte_put(out, total, 0)
+    return out
+
+# —— v1.1 交付增强新增 ——
+
+# 布尔转整数：true -> 1，false -> 0
+def bool_to_int(b: bool) -> int:
+    if b:
+        return 1
+    return 0
+
+# 整数转大写十六进制字符串（含 0x 前缀），返回新分配串
+def to_hex_upper(n: int) -> str:
+    x = n
+    if x < 0:
+        x = -x
+    if x == 0:
+        return "0X0"
+    digits: [int] = list_new(16)
+    count = 0
+    while x > 0:
+        digits[count] = x % 16
+        x = x / 16
+        count += 1
+    total = count + 2
+    out = alloc_bytes(total + 1)
+    byte_put(out, 0, 48)
+    byte_put(out, 1, 88)
+    i = 0
+    while i < count:
+        d = digits[count - 1 - i]
+        if d < 10:
+            byte_put(out, 2 + i, 48 + d)
+        else:
+            byte_put(out, 2 + i, 55 + d)
+        i += 1
+    byte_put(out, total, 0)
+    return out
+
+# 整数转八进制字符串，返回新分配串
+def to_oct(n: int) -> str:
+    x = n
+    if x < 0:
+        x = -x
+    if x == 0:
+        return "0o0"
+    digits: [int] = list_new(32)
+    count = 0
+    while x > 0:
+        digits[count] = x % 8
+        x = x / 8
+        count += 1
+    total = count + 2
+    out = alloc_bytes(total + 1)
+    byte_put(out, 0, 48)
+    byte_put(out, 1, 111)
+    i = 0
+    while i < count:
+        byte_put(out, 2 + i, 48 + digits[count - 1 - i])
+        i += 1
+    byte_put(out, total, 0)
+    return out

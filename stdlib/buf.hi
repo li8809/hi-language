@@ -1,0 +1,164 @@
+# Hi 标准库 —— buf：预分配字符串构建器（v1.0）
+#
+# 背景：Hi 的 str 是不可变 move 值，循环里 `s = concat(s, x)` 每轮都要重新分配并整段拷贝，
+#       复杂度 O(n^2)。json.hi / map.hi 都受此拖累。
+# 方案：一次性分配足够大的缓冲区，之后用 byte_put 原地追加，只移动写指针；
+#       句柄始终不变，所以 `b = buf_append(b, x)` 不产生任何新分配。
+#
+# 缓冲区布局（纯 str 编码，不用 struct，避免 hic 自举后端对 struct 字段的支持缺口）：
+#   字节 0..7  : 容量 cap 的十进制，右对齐补零，如 "00001024"
+#   字节 8..   : 数据区，数据后面紧跟一个 0 终止符
+#   因此 len(b) == 8 + 已写字节数
+#
+# 使用约束：
+#   1. buf 不能直接当普通 str 传给 string / json 模块（头部 8 字节会混进数据）；
+#      取内容请用 buf_str(b)，它返回新分配副本，调用方负责 free_str。
+#   2. buf_append 不自动扩容：空间不足时**原样返回、不写入**，请先用 buf_room 预检，
+#      或用 buf_grow 换更大的缓冲区。
+#   3. 所有 buf_* 函数都是「借形参、原地改」，返回同一句柄；不需要 free_str 中间结果。
+#   4. 本模块不使用 struct 与 [str]。
+
+# ---------- 内部工具 ----------
+
+# 解析头部 8 字节十进制容量；非法字符按 0 计。
+# 只读形参，不分配。
+def _b_cap(b: str) -> int:
+    v = 0
+    i = 0
+    n = 8
+    if len(b) < 8:
+        return 0
+    while i < n:
+        c = byte(b, i)
+        if c < 48 or c > 57:
+            return v
+        v = v * 10 + (c - 48)
+        i += 1
+    return v
+
+# 把容量 cap 写成 8 字节十进制（右对齐补零）。只读 v，原地写 b。
+def _b_put_cap(b: str, cap: int) -> int:
+    v = cap
+    i = 7
+    while i >= 0:
+        byte_put(b, i, 48 + (v % 10))
+        v = v / 10
+        i -= 1
+    return 0
+
+# ---------- 构造与查询 ----------
+
+# 新建容量为 cap 的空缓冲区。cap 为可写字节数（不含头部与终止符）。
+def buf_new(cap: int) -> str:
+    b = alloc_bytes(cap + 9)
+    _b_put_cap(b, cap)
+    byte_put(b, 8, 0)
+    return b
+
+# 容量（可写字节数）
+def buf_cap(b: str) -> int:
+    return _b_cap(b)
+
+# 已写数据字节数
+def buf_len(b: str) -> int:
+    n = len(b)
+    if n < 8:
+        return 0
+    return n - 8
+
+# 剩余可写字节数
+def buf_room(b: str) -> int:
+    return _b_cap(b) - buf_len(b)
+
+# 是否还能再写 need 字节
+def buf_fits(b: str, need: int) -> bool:
+    return buf_room(b) >= need
+
+# ---------- 写入（原地，返回同一句柄） ----------
+
+# 追加一个字符串；空间不足时不写入、原样返回（可用 buf_room 预检）。
+# 注意：本函数必须保持「单出口」。hi 的借用检查对「分支内 return 形参」过度保守，
+# 会把它当成无条件 move，导致同作用域后续使用报「使用了已移动的值」。
+def buf_append(b: str, s: str) -> str:
+    cur = buf_len(b)
+    m = len(s)
+    if cur + m <= _b_cap(b):
+        i = 0
+        while i < m:
+            byte_put(b, 8 + cur + i, byte(s, i))
+            i += 1
+        byte_put(b, 8 + cur + m, 0)
+    return b
+
+# 追加一个字节（0..255）
+def buf_append_byte(b: str, c: int) -> str:
+    cur = buf_len(b)
+    if cur + 1 <= _b_cap(b):
+        byte_put(b, 8 + cur, c)
+        byte_put(b, 8 + cur + 1, 0)
+    return b
+
+# 追加一个整数的十进制表示
+def buf_append_int(b: str, n: int) -> str:
+    t = i2s(n)
+    b = buf_append(b, t)
+    free_str(t)
+    return b
+
+# 说明：0.1.8 的 stdlib 尚无 float -> str 的标准函数（convert.hi 只有整数系），
+# 需要格式化浮点时请先调用方自备实现，或等 convert 模块补齐 f2s。此处不重复造。
+
+# 追加 rep 次同一字符串
+def buf_repeat(b: str, s: str, rep: int) -> str:
+    i = 0
+    while i < rep:
+        b = buf_append(b, s)
+        i += 1
+    return b
+
+# ---------- 读取与重置 ----------
+
+# 取出数据副本（新分配串，调用方 free_str）
+def buf_str(b: str) -> str:
+    n = buf_len(b)
+    out = alloc_bytes(n + 1)
+    i = 0
+    while i < n:
+        byte_put(out, i, byte(b, 8 + i))
+        i += 1
+    byte_put(out, n, 0)
+    return out
+
+# 清空数据，容量不变
+def buf_clear(b: str) -> str:
+    if len(b) >= 9:
+        byte_put(b, 8, 0)
+    return b
+
+# 换一个更大的缓冲区：新分配并复制已有数据；**不释放旧句柄**，
+# 调用方写 `b = buf_grow(b, n)` 之后如需回收，请自行 free_str 旧值（旧值已被覆盖，故默认不释放）。
+def buf_grow(b: str, newcap: int) -> str:
+    old = buf_len(b)
+    nb = alloc_bytes(newcap + 9)
+    _b_put_cap(nb, newcap)
+    i = 0
+    while i < old:
+        byte_put(nb, 8 + i, byte(b, 8 + i))
+        i += 1
+    byte_put(nb, 8 + old, 0)
+    return nb
+
+# 统计：缓冲区自检，头部合法且数据长度不超过容量时返回 true
+def buf_ok(b: str) -> bool:
+    n = len(b)
+    if n < 8:
+        return false
+    if buf_len(b) > _b_cap(b):
+        return false
+    i = 0
+    while i < 8:
+        c = byte(b, i)
+        if c < 48 or c > 57:
+            return false
+        i += 1
+    return true

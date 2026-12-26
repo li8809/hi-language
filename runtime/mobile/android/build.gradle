@@ -1,0 +1,5 @@
+// Hi APP Android 工程顶层构建脚本（0.1.12 / #16）
+// 需要 JDK 17+、Android SDK（compileSdk 34）与 Android Gradle Plugin 8.5.x。
+plugins {
+    id 'com.android.application' version '8.5.2' apply false
+}

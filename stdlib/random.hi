@@ -1,0 +1,36 @@
+# Hi 标准库 —— random：确定性伪随机数（纯整数运算，双编译器一致）
+# 说明：无系统时间内置，采用 xorshift32 种子 PRNG。调用方显式管理种子。
+#       同一 seed 在 hi/hic 两端产生完全相同的序列（便于回归测试）。
+#       0.1.3 起可用 use "clock" 的 entropy_seed() 获取真实系统熵种子播种（非确定性）。
+
+def rng_next(seed: int) -> int:
+    # xorshift32，取低 32 位。
+    x = seed & 4294967295
+    x = x ^ ((x << 13) & 4294967295)
+    x = x ^ ((x >> 17) & 4294967295)
+    x = x ^ ((x << 5) & 4294967295)
+    return x & 4294967295
+
+def rng_below(seed: int, bound: int) -> int:
+    # 返回 [0, bound) 的伪随机数。
+    if bound <= 0:
+        return 0
+    return rng_next(seed) % bound
+
+def rng_float(seed: int) -> float:
+    # 返回 [0.0, 1.0) 的伪随机浮点。
+    return f64(rng_next(seed) % 1000000) / 1000000.0
+
+def rng_sequence(seed: int, count: int, out: [int]) -> int:
+    # 生成 count 个随机数写入调用方提供的 out（规避返回数组限制）。
+    s = seed & 4294967295
+    i = 0
+    while i < count:
+        s = rng_next(s)
+        out[i] = s % 1000
+        i += 1
+    return s
+
+def lcg_next(seed: int) -> int:
+    # 线性同余发生器（另一算法，参数取自 glibc）。
+    return ((1103515245 * seed) + 12345) & 2147483647

@@ -1,0 +1,190 @@
+# Hi 标准库 —— args：结构化命令行参数解析（0.1.13 新增）
+#
+# 在 cli.hi（精准最小封装）之上补齐常用形态，全部基于内置 argc()/argv(i)：
+#   args_count()                    参数个数（不含程序名）
+#   args_raw(i) / args_all()        原始参数（不含程序名）
+#   args_flag("verbose")            是否有 --verbose / -verbose 开关
+#   args_opt("port", "8080")        取 --port 8080 / --port=8080 / -port=8080 的值
+#   args_opt_int("port", 8080)      同上，转整数
+#   args_pos_count() / args_pos(i) / args_pos_all()   位置参数
+#   args_usage("...")               打印用法行
+# 选项名既可写 "port" 也可写 "--port"。本模块自包含，不依赖其他标准库模块。
+
+def args_count() -> int:
+    n = argc() - 1
+    if n < 0:
+        return 0
+    return n
+
+# 第 i 个参数（0-based，不含程序名）；越界返回空串。
+def args_raw(i: int) -> str:
+    if i < 0:
+        return ""
+    if i + 1 >= argc():
+        return ""
+    return argv(i + 1)
+
+def args_all() -> [str]:
+    n = args_count()
+    out: [str] = list_new(n)
+    i = 0
+    while i < n:
+        out[i] = argv(i + 1)
+        i += 1
+    return out
+
+# —— 本地字符串助手（本模块不 use "string"）——
+
+def _args_len(s: str) -> int:
+    return len(s)
+
+# 以字节 start 起是否以 pat 开头
+def _args_at(s: str, start: int, pat: str) -> bool:
+    m = len(pat)
+    if start < 0:
+        return false
+    if start + m > len(s):
+        return false
+    i = 0
+    while i < m:
+        if byte(s, start + i) != byte(pat, i):
+            return false
+        i += 1
+    return true
+
+# 子串（grow 为动态串）
+def _args_sub(s: str, st: int, cnt: int) -> str:
+    if cnt < 0:
+        cnt = 0
+    out = alloc_bytes(cnt + 1)
+    i = 0
+    while i < cnt:
+        byte_put(out, i, byte(s, st + i))
+        i += 1
+    byte_put(out, cnt, 0)
+    return out
+
+# 归一化选项名：统一带 "--" 前缀
+def _args_dash(name: str) -> str:
+    if _args_at(clone(name), 0, "--"):
+        return clone(name)
+    a = concat("--", clone(name))
+    return a
+
+# 是否为开关：存在 token 等于 "--name" 或 "-name"（也接受调用方直接写全名）
+def args_flag(name: str) -> bool:
+    d = _args_dash(clone(name))
+    k = _args_sub(clone(d), 2, len(d) - 2)
+    b = concat("-", clone(k))
+    free_str(k)
+    n = argc()
+    hit = false
+    i = 1
+    while i < n and hit == false:
+        a = argv(i)
+        if a == d:
+            hit = true
+        if a == b:
+            hit = true
+        i += 1
+    free_str(b)
+    free_str(d)
+    return hit
+
+# 取选项值：支持 "--name=value"、"--name value"、"-name=value"、"-name value"。
+# 未提供返回 dv 原样（不复制）。
+def args_opt(name: str, dv: str) -> str:
+    d = _args_dash(clone(name))
+    dl = len(d)
+    n = argc()
+    res = ""
+    found = false
+    i = 1
+    while i < n and found == false:
+        a = argv(i)
+        if _args_at(clone(a), 0, clone(d)) and found == false:
+            al = len(a)
+            if al == dl:
+                if i + 1 < n:
+                    res = argv(i + 1)
+                    found = true
+            else:
+                if byte(a, dl) == 61:
+                    res = _args_sub(clone(a), dl + 1, al - dl - 1)
+                    found = true
+        i += 1
+    free_str(d)
+    if found == true:
+        return res
+    return dv
+
+# 取整数选项值（未提供或非数字时用 dv）
+def args_opt_int(name: str, dv: int) -> int:
+    v = args_opt(clone(name), "")
+    if len(v) == 0:
+        return dv
+    return s2i(clone(v))
+
+# 位置参数：不以 '-' 开头、且不是某个开关值（紧跟在 "--key" 后的那个 token）
+def _args_is_value(i: int) -> bool:
+    if i <= 1:
+        return false
+    prev = argv(i - 1)
+    if len(prev) < 2:
+        return false
+    if byte(prev, 0) != 45:
+        return false
+    # 含 '=' 的选项不吞后继
+    j = 0
+    while j < len(prev):
+        if byte(prev, j) == 61:
+            return false
+        j += 1
+    return true
+
+def args_pos_count() -> int:
+    n = argc()
+    c = 0
+    i = 1
+    while i < n:
+        a = argv(i)
+        if len(a) > 0:
+            if byte(a, 0) != 45:
+                if _args_is_value(i) == false:
+                    c += 1
+        i += 1
+    return c
+
+# 第 k 个位置参数（0-based）；越界返回空串。
+def args_pos(k: int) -> str:
+    if k < 0:
+        return ""
+    n = argc()
+    idx = 0
+    i = 1
+    while i < n:
+        a = argv(i)
+        if len(a) > 0:
+            if byte(a, 0) != 45:
+                if _args_is_value(i) == false:
+                    if idx == k:
+                        return a
+                    idx += 1
+        i += 1
+    return ""
+
+def args_pos_all() -> [str]:
+    c = args_pos_count()
+    out: [str] = list_new(c)
+    i = 0
+    while i < c:
+        out[i] = args_pos(i)
+        i += 1
+    return out
+
+# 打印一行用法说明
+def args_usage(text: str) -> int:
+    a = concat("用法: ", clone(text))
+    print(a)
+    free_str(a)
+    return 0

@@ -1,0 +1,114 @@
+# Hi 标准库 —— primes：素数与整除工具（数论常用算法）
+#
+# 纯 Hi 自包含，无外部依赖。所有函数仅使用整数运算。
+
+def prm_is_prime(n: int) -> bool:
+    if n < 2:
+        return false
+    if n == 2:
+        return true
+    if n % 2 == 0:
+        return false
+    d = 3
+    while d * d <= n:
+        if n % d == 0:
+            return false
+        d += 2
+    return true
+
+def prm_next_prime(n: int) -> int:
+    x = n + 1
+    if x < 2:
+        x = 2
+    if x % 2 == 0:
+        if x == 2:
+            return 2
+        x += 1
+    while prm_is_prime(x) == false:
+        x += 2
+    return x
+
+def prm_nth_prime(n: int) -> int:
+    if n < 1:
+        return 0
+    count = 0
+    x = 1
+    while count < n:
+        x = prm_next_prime(x)
+        count += 1
+    return x
+
+def prm_divisors(n: int) -> str:
+    if n <= 0:
+        return ""
+    ds: [int] = list_new(1024)
+    nd = 0
+    i = 1
+    while i * i <= n:
+        if n % i == 0:
+            ds[nd] = i
+            nd += 1
+            j = n / i
+            if j != i:
+                ds[nd] = j
+                nd += 1
+        i += 1
+    # 升序插入排序
+    i = 1
+    while i < nd:
+        key = ds[i]
+        j = i - 1
+        while j >= 0 and ds[j] > key:
+            ds[j + 1] = ds[j]
+            j -= 1
+        ds[j + 1] = key
+        i += 1
+    res = ""
+    i = 0
+    while i < nd:
+        if i > 0:
+            res = concat(res, ",")
+        res = concat(res, i2s(ds[i]))
+        i += 1
+    return res
+
+def prm_factor(n: int) -> str:
+    if n < 2:
+        return ""
+    rest = n
+    out = ""
+    d = 2
+    while d * d <= rest:
+        while rest % d == 0:
+            if len(out) > 0:
+                out = concat(out, "*")
+            out = concat(out, i2s(d))
+            rest = rest / d
+        if d == 2:
+            d = 3
+        else:
+            d += 2
+    if rest > 1:
+        if len(out) > 0:
+            out = concat(out, "*")
+        out = concat(out, i2s(rest))
+    return out
+
+def prm_totient(n: int) -> int:
+    if n <= 0:
+        return 0
+    res = n
+    rest = n
+    d = 2
+    while d * d <= rest:
+        if rest % d == 0:
+            while rest % d == 0:
+                rest = rest / d
+            res = res - res / d
+        if d == 2:
+            d = 3
+        else:
+            d += 2
+    if rest > 1:
+        res = res - res / rest
+    return res

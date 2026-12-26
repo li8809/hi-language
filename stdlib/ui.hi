@@ -1,0 +1,149 @@
+# Hi 标准库 —— ui：响应式前端组件框架（0.2 第七步 #14 / 0.1.10）
+#
+# 模型（极简但完整）：
+#   - 信号 ui_signal(初始值)：字符串单元；ui_get(sig) 读、ui_set(sig, v) 写。
+#   - 组件 ui_mount(选择器, view)：
+#       view 是 fn(int) -> str 的闭包（参数忽略），返回 HTML 字符串；
+#       挂载时立即渲染一次，渲染过程中读到的信号自动登记为依赖；
+#       任一依赖信号变化 → 在微任务里重新渲染并整块替换挂载点 innerHTML。
+#   - 事件：ui_on(根选择器, 子元素选择器, 事件名, fn(el:int)->void)，
+#       在根节点做事件委托，innerHTML 重绘后依然有效；回调参数是命中的元素句柄。
+#   - 路由：hash 路由（file:// 与 http 都能用）；ui_route() 取当前路径，
+#       ui_navigate(path) 跳转，ui_on_route(cb) 监听变化。
+#   - 生命周期：组件挂载返回句柄，可 ui_refresh(h) 手动重绘 / ui_unmount(h) 卸载。
+#   - 模板：ui_h / ui_hc / ui_attr / ui_esc 拼 HTML 字符串（自动转义用户文本）。
+#
+# 本模块自带所需的 extern 声明，不依赖其它标准库模块（hic 的 use 展开不跨模块去重，
+# 保持独立可避免与用户同时 use "dom" 时重复定义）。
+# 典型写法（见 examples/web_todo.hi）：
+#   items = ui_signal("")
+#   comp = ui_mount("#app", fn(_x: int) -> str: "<ul>" + ui_get(items) + "</ul>")
+#   ui_on("#app", "button.add", "click", fn(el: int) -> void: ...)
+
+extern "hi_web_signal_new" ui_c_signal_new(v: str) -> i32
+extern "hi_web_signal_get" ui_c_signal_get(h: i32) -> str
+extern "hi_web_signal_set" ui_c_signal_set(h: i32, v: str) -> void
+extern "hi_web_signal_sub" ui_c_signal_sub(h: i32, cb: fn(int) -> void) -> i32
+extern "hi_web_ui_mount" ui_c_mount(sel: str, view: fn(int) -> str) -> i32
+extern "hi_web_ui_mount_el" ui_c_mount_el(el: i32, view: fn(int) -> str) -> i32
+extern "hi_web_ui_refresh" ui_c_refresh(h: i32) -> void
+extern "hi_web_ui_unmount" ui_c_unmount(h: i32) -> void
+
+extern "hi_web_query" ui_c_query(sel: str) -> i32
+extern "hi_web_on_delegate" ui_c_on_delegate(root: i32, sel: str, ev: str, cb: fn(int) -> void) -> i32
+extern "hi_web_route_get" ui_c_route_get() -> str
+extern "hi_web_route_navigate" ui_c_route_navigate(path: str) -> void
+extern "hi_web_route_on" ui_c_route_on(cb: fn(int) -> void) -> i32
+extern "hi_web_route_off" ui_c_route_off(id: i32) -> void
+
+# ============================================================================
+# 1. 信号
+# ============================================================================
+
+def ui_signal(v: str) -> int:
+    h = ui_c_signal_new(v)
+    return h
+
+def ui_get(sig: int) -> str:
+    s = ui_c_signal_get(sig)
+    return s
+
+def ui_set(sig: int, v: str) -> void:
+    ui_c_signal_set(sig, v)
+    return
+
+# 手动订阅（组件渲染之外使用）：信号变化时以信号句柄回调
+def ui_watch(sig: int, __cb: fn(int) -> void) -> int:
+    w = fn(x: int) -> void: __cb(x)
+    r = ui_c_signal_sub(sig, w)
+    return r
+
+# ============================================================================
+# 2. 组件挂载
+# ============================================================================
+
+def ui_mount(sel: str, __vf: fn(int) -> str) -> int:
+    w = fn(x: int) -> str: __vf(x)
+    h = ui_c_mount(sel, w)
+    return h
+
+def ui_mount_el(el: int, __vf: fn(int) -> str) -> int:
+    w = fn(x: int) -> str: __vf(x)
+    h = ui_c_mount_el(el, w)
+    return h
+
+def ui_refresh(comp: int) -> void:
+    ui_c_refresh(comp)
+    return
+
+def ui_unmount(comp: int) -> void:
+    ui_c_unmount(comp)
+    return
+
+# ============================================================================
+# 3. 事件委托（根节点常驻监听）
+# ============================================================================
+
+def ui_on(root_sel: str, selector: str, ev: str, __cb: fn(int) -> void) -> int:
+    root = ui_c_query(root_sel)
+    w = fn(x: int) -> void: __cb(x)
+    r = ui_c_on_delegate(root, selector, ev, w)
+    return r
+
+# ============================================================================
+# 4. 路由（hash）
+# ============================================================================
+
+def ui_route() -> str:
+    s = ui_c_route_get()
+    return s
+
+def ui_navigate(path: str) -> void:
+    ui_c_route_navigate(path)
+    return
+
+def ui_on_route(__cb: fn(int) -> void) -> int:
+    w = fn(x: int) -> void: __cb(x)
+    r = ui_c_route_on(w)
+    return r
+
+def ui_route_off(id: int) -> void:
+    ui_c_route_off(id)
+    return
+
+# ============================================================================
+# 5. 模板小工具
+# ============================================================================
+
+def ui_esc(s: str) -> str:
+    n = len(s)
+    out = ""
+    i = 0
+    while i < n:
+        c = byte(s, i)
+        if c == 38:
+            out = out + "&amp;"
+        elif c == 60:
+            out = out + "&lt;"
+        elif c == 62:
+            out = out + "&gt;"
+        elif c == 34:
+            out = out + "&quot;"
+        elif c == 39:
+            out = out + "&#39;"
+        else:
+            out = out + char(c)
+        i += 1
+    return out
+
+def ui_attr(name: str, val: str) -> str:
+    return " " + name + "=\"" + ui_esc(val) + "\""
+
+def ui_h(tag: str, attrs: str, body: str) -> str:
+    return "<" + tag + attrs + ">" + body + "</" + tag + ">"
+
+def ui_hc(tag: str, cls: str, body: str) -> str:
+    return "<" + tag + " class=\"" + ui_esc(cls) + "\">" + body + "</" + tag + ">"
+
+def ui_text(tag: str, text: str) -> str:
+    return "<" + tag + ">" + ui_esc(text) + "</" + tag + ">"

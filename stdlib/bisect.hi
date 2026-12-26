@@ -1,0 +1,67 @@
+# Hi 标准库 —— bisect：有序数组二分查找与插入位置（对照 Python bisect / C bsearch / Go sort.Search）
+#
+# 约定：输入 xs 为已按升序排列的 [int]；函数均不修改入参。
+# 返回的新列表由 list_new 分配（调用方按列表生命周期管理）。
+
+# 左边界：第一个 >= x 的下标（不存在则返回 len(xs)）
+def bisect_left(xs: [int], x: int) -> int:
+    lo = 0
+    hi = len(xs)
+    while lo < hi:
+        mid = (lo + hi) / 2
+        if xs[mid] < x:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
+
+# 右边界：第一个 > x 的下标（插入到所有相等元素之后）
+def bisect_right(xs: [int], x: int) -> int:
+    lo = 0
+    hi = len(xs)
+    while lo < hi:
+        mid = (lo + hi) / 2
+        if xs[mid] <= x:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
+
+# 二分判断元素是否存在（O(log n)）
+def bisect_contains(xs: [int], x: int) -> bool:
+    i = bisect_left(xs, x)
+    if i < len(xs):
+        return xs[i] == x
+    return false
+
+# 在保持升序的前提下插入 x（插到相等元素左侧），返回新列表（不修改入参）
+def bisect_ins_left(xs: [int], x: int) -> [int]:
+    pos = bisect_left(xs, x)
+    n = len(xs)
+    out: [int] = list_new(n + 1)
+    i = 0
+    while i < pos:
+        out[i] = xs[i]
+        i += 1
+    out[pos] = x
+    i = pos
+    while i < n:
+        out[i + 1] = xs[i]
+        i += 1
+    return out
+
+# 在保持升序的前提下插入 x（插到相等元素右侧），返回新列表（不修改入参）
+def bisect_ins_right(xs: [int], x: int) -> [int]:
+    pos = bisect_right(xs, x)
+    n = len(xs)
+    out: [int] = list_new(n + 1)
+    i = 0
+    while i < pos:
+        out[i] = xs[i]
+        i += 1
+    out[pos] = x
+    i = pos
+    while i < n:
+        out[i + 1] = xs[i]
+        i += 1
+    return out

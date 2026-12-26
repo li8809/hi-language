@@ -1,0 +1,509 @@
+# Hi 标准库 —— ini：INI 配置解析（对照 Python configparser / Go ini 常用读取语义）
+#
+# 纯 Hi 自包含实现，支持：
+#   - [section] 节头（原文大小写匹配）；首个节头之前的键归入全局节 ""（JSON 导出时键名为 ""）
+#   - key = value 或 key : value；行注释以 # 或 ; 开头；值后空白处跟 # / ; 视为行尾注释
+#   - 单引号或双引号包裹的值保留内部 # ; 与首尾空白，返回时剥掉外层引号
+#   - ini_get_int 严格十进制解析（非法返回 fallback）；ini_get_bool 支持 1/0/true/false/yes/no/on/off（忽略大小写）
+# 返回串均为新分配串，调用方负责 free_str()。
+
+def _ini_sub(s: str, start: int, cnt: int) -> str:
+    n = len(s)
+    st = start
+    c = cnt
+    if st < 0:
+        st = 0
+    if st > n:
+        st = n
+    if c < 0:
+        c = 0
+    if st + c > n:
+        c = n - st
+    out = alloc_bytes(c + 1)
+    i = 0
+    while i < c:
+        byte_put(out, i, byte(s, st + i))
+        i += 1
+    byte_put(out, c, 0)
+    return out
+
+def _ini_eq(a: str, b: str) -> bool:
+    la = len(a)
+    if la != len(b):
+        return false
+    i = 0
+    same = true
+    while i < la and same:
+        if byte(a, i) != byte(b, i):
+            same = false
+        i += 1
+    return same
+
+def _ini_eq_ci(a: str, b: str) -> bool:
+    la = len(a)
+    if la != len(b):
+        return false
+    i = 0
+    same = true
+    while i < la and same:
+        ca = byte(a, i)
+        cb = byte(b, i)
+        if ca >= 65 and ca <= 90:
+            ca = ca + 32
+        if cb >= 65 and cb <= 90:
+            cb = cb + 32
+        if ca != cb:
+            same = false
+        i += 1
+    return same
+
+def _ini_is_ws(c: int) -> bool:
+    return c == 32 or c == 9 or c == 13
+
+# 返回 [nextPos, ls, le, kind]：跳过空行与整行注释；kind 0=EOF 1=节头 2=键值 3=其它
+def _ini_next(s: str, pos: int) -> [int]:
+    n = len(s)
+    res: [int] = list_new(4)
+    p = pos
+    res[0] = n + 1
+    res[1] = 0
+    res[2] = 0
+    res[3] = 0
+    found = false
+    while p < n and found == false:
+        ls = p
+        le = p
+        while le < n and byte(s, le) != 10:
+            le += 1
+        np = le + 1
+        if np > n:
+            np = n
+        ts = ls
+        te = le
+        while ts < te and _ini_is_ws(byte(s, ts)):
+            ts += 1
+        while te > ts and _ini_is_ws(byte(s, te - 1)):
+            te -= 1
+        if te > ts and byte(s, ts) != 35 and byte(s, ts) != 59:
+            kind = 3
+            if byte(s, ts) == 91 and byte(s, te - 1) == 93 and te - ts >= 2:
+                kind = 1
+            else:
+                j = ts
+                while j < te:
+                    c = byte(s, j)
+                    if c == 61 or c == 58:
+                        kind = 2
+                        j = te
+                    else:
+                        j += 1
+            res[0] = np
+            res[1] = ts
+            res[2] = te
+            res[3] = kind
+            found = true
+        p = np
+    return res
+
+# 当前行（kind==2）的键名区间 [kstart, kend]
+def _ini_key_span(s: str, ls: int, le: int) -> [int]:
+    r: [int] = list_new(2)
+    r[0] = -1
+    r[1] = -1
+    j = ls
+    sep = -1
+    while j < le and sep < 0:
+        c = byte(s, j)
+        if c == 61 or c == 58:
+            sep = j
+        j += 1
+    if sep >= 0:
+        ks = ls
+        ke = sep
+        while ks < ke and _ini_is_ws(byte(s, ks)):
+            ks += 1
+        while ke > ks and _ini_is_ws(byte(s, ke - 1)):
+            ke -= 1
+        if ke > ks:
+            r[0] = ks
+            r[1] = ke
+    return r
+
+# 行内 section 名（去掉方括号并 trim），返回新分配串
+def _ini_sec_name(s: str, ls: int, le: int) -> str:
+    a = ls + 1
+    b = le - 1
+    while a < b and _ini_is_ws(byte(s, a)):
+        a += 1
+    while b > a and _ini_is_ws(byte(s, b - 1)):
+        b -= 1
+    return _ini_sub(s, a, b - a)
+
+# 清洗值：去行尾注释（引号外且前为空白或行首的 #/;），剥外层引号
+def _ini_clean_val(s: str, ls: int, le: int) -> str:
+    j = ls
+    while j < le and _ini_is_ws(byte(s, j)):
+        j += 1
+    ks = ls
+    # 找第一个 '=' 或 ':' 作为值起点
+    while ks < le and byte(s, ks) != 61 and byte(s, ks) != 58:
+        ks += 1
+    st = ks + 1
+    while st < le and _ini_is_ws(byte(s, st)):
+        st += 1
+    en = le
+    quote = 0
+    k = st
+    while k < en:
+        c = byte(s, k)
+        if quote != 0:
+            if c == quote:
+                quote = 0
+        else:
+            if c == 34 or c == 39:
+                quote = c
+            else:
+                if c == 35 or c == 59:
+                    if k == st or _ini_is_ws(byte(s, k - 1)):
+                        en = k
+                        break
+        k += 1
+    while en > st and _ini_is_ws(byte(s, en - 1)):
+        en -= 1
+    if en - st >= 2 and byte(s, st) == byte(s, en - 1):
+        q = byte(s, st)
+        if q == 34 or q == 39:
+            st += 1
+            en -= 1
+    return _ini_sub(s, st, en - st)
+
+# 严格十进制整数解析；非法返回 fallback
+def _ini_parse_int(s: str, fallback: int) -> int:
+    n = len(s)
+    if n == 0:
+        return fallback
+    i = 0
+    neg = false
+    if byte(s, 0) == 45:
+        neg = true
+        i = 1
+    else:
+        if byte(s, 0) == 43:
+            i = 1
+    if i >= n:
+        return fallback
+    v = 0
+    ok = true
+    while i < n and ok:
+        c = byte(s, i)
+        if c < 48 or c > 57:
+            ok = false
+        else:
+            v = v * 10 + (c - 48)
+        i += 1
+    if ok == false:
+        return fallback
+    if neg:
+        return -v
+    return v
+
+# 全局节（""）在指定键之前无需特殊处理；查找 key 首次出现的值，未找到返回空串
+def ini_get(s: str, section: str, key: str) -> str:
+    n = len(s)
+    pos = 0
+    curSec = _ini_sub(s, 0, 0)
+    out = _ini_sub(s, 0, 0)
+    found = false
+    ln = _ini_next(s, pos)
+    while ln[3] != 0 and found == false:
+        pos = ln[0]
+        if ln[3] == 1:
+            free_str(curSec)
+            curSec = _ini_sec_name(s, ln[1], ln[2])
+        else:
+            if ln[3] == 2 and _ini_eq(curSec, section):
+                ksp = _ini_key_span(s, ln[1], ln[2])
+                if ksp[0] >= 0:
+                    if ksp[1] - ksp[0] == len(key):
+                        kraw = _ini_sub(s, ksp[0], ksp[1] - ksp[0])
+                        keq = _ini_eq(kraw, key)
+                        free_str(kraw)
+                        if keq:
+                            found = true
+                            free_str(out)
+                            out = _ini_clean_val(s, ln[1], ln[2])
+        ln = _ini_next(s, pos)
+    free_str(curSec)
+    return out
+
+def ini_has_key(s: str, section: str, key: str) -> bool:
+    n = len(s)
+    pos = 0
+    curSec = _ini_sub(s, 0, 0)
+    found = false
+    ln = _ini_next(s, pos)
+    while ln[3] != 0 and found == false:
+        pos = ln[0]
+        if ln[3] == 1:
+            free_str(curSec)
+            curSec = _ini_sec_name(s, ln[1], ln[2])
+        else:
+            if ln[3] == 2 and _ini_eq(curSec, section):
+                ksp = _ini_key_span(s, ln[1], ln[2])
+                if ksp[0] >= 0:
+                    if ksp[1] - ksp[0] == len(key):
+                        kraw = _ini_sub(s, ksp[0], ksp[1] - ksp[0])
+                        found = _ini_eq(kraw, key)
+                        free_str(kraw)
+        ln = _ini_next(s, pos)
+    free_str(curSec)
+    return found
+
+def ini_has_section(s: str, section: str) -> bool:
+    if len(section) == 0:
+        return true
+    n = len(s)
+    pos = 0
+    found = false
+    ln = _ini_next(s, pos)
+    while ln[3] != 0 and found == false:
+        pos = ln[0]
+        if ln[3] == 1:
+            sn = _ini_sec_name(s, ln[1], ln[2])
+            found = _ini_eq(sn, section)
+            free_str(sn)
+        ln = _ini_next(s, pos)
+    return found
+
+def ini_get_int(s: str, section: str, key: str, fallback: int) -> int:
+    v = ini_get(s, section, key)
+    r = _ini_parse_int(v, fallback)
+    free_str(v)
+    return r
+
+# 布尔读取：1/true/yes/on -> true，0/false/no/off -> false，其它返回 fallback
+def ini_get_bool(s: str, section: str, key: str, fallback: bool) -> bool:
+    v = ini_get(s, section, key)
+    r = fallback
+    if _ini_eq_ci(v, "1") or _ini_eq_ci(v, "true") or _ini_eq_ci(v, "yes") or _ini_eq_ci(v, "on"):
+        r = true
+    else:
+        if _ini_eq_ci(v, "0") or _ini_eq_ci(v, "false") or _ini_eq_ci(v, "no") or _ini_eq_ci(v, "off"):
+            r = false
+    free_str(v)
+    return r
+
+# 节头数量（不含全局节）
+def ini_sections_count(s: str) -> int:
+    pos = 0
+    cnt = 0
+    ln = _ini_next(s, pos)
+    while ln[3] != 0:
+        pos = ln[0]
+        if ln[3] == 1:
+            cnt += 1
+        ln = _ini_next(s, pos)
+    return cnt
+
+# 第 idx 个节头名称（0 基，不含全局节；越界返回空串）
+def ini_section_at(s: str, idx: int) -> str:
+    pos = 0
+    cur = 0
+    out = _ini_sub(s, 0, 0)
+    ln = _ini_next(s, pos)
+    while ln[3] != 0:
+        pos = ln[0]
+        if ln[3] == 1:
+            if cur == idx:
+                free_str(out)
+                out = _ini_sec_name(s, ln[1], ln[2])
+                return out
+            cur += 1
+        ln = _ini_next(s, pos)
+    return out
+
+# 指定节内键值对数量（重复键按行计数；唯一键名可用 ini_key_at 遍历后再 ini_get）
+def ini_keys_count(s: str, section: str) -> int:
+    pos = 0
+    cnt = 0
+    inSec = false
+    if len(section) == 0:
+        inSec = true
+    ln = _ini_next(s, pos)
+    while ln[3] != 0:
+        pos = ln[0]
+        if ln[3] == 1:
+            sn = _ini_sec_name(s, ln[1], ln[2])
+            inSec = _ini_eq(sn, section)
+            free_str(sn)
+        else:
+            if ln[3] == 2 and inSec:
+                ksp = _ini_key_span(s, ln[1], ln[2])
+                if ksp[0] >= 0:
+                    cnt += 1
+        ln = _ini_next(s, pos)
+    return cnt
+
+# 指定节内第 idx 个键名（0 基，越界返回空串）
+def ini_key_at(s: str, section: str, idx: int) -> str:
+    pos = 0
+    cur = 0
+    out = _ini_sub(s, 0, 0)
+    inSec = false
+    if len(section) == 0:
+        inSec = true
+    ln = _ini_next(s, pos)
+    while ln[3] != 0:
+        pos = ln[0]
+        if ln[3] == 1:
+            sn = _ini_sec_name(s, ln[1], ln[2])
+            inSec = _ini_eq(sn, section)
+            free_str(sn)
+        else:
+            if ln[3] == 2 and inSec:
+                ksp = _ini_key_span(s, ln[1], ln[2])
+                if ksp[0] >= 0:
+                    if cur == idx:
+                        free_str(out)
+                        out = _ini_sub(s, ksp[0], ksp[1] - ksp[0])
+                        return out
+                    cur += 1
+        ln = _ini_next(s, pos)
+    return out
+
+def _ini_json_esc(s: str) -> str:
+    n = len(s)
+    out = alloc_bytes(n * 6 + 3)
+    byte_put(out, 0, 34)
+    w = 1
+    i = 0
+    hexch = "0123456789abcdef"
+    while i < n:
+        c = byte(s, i)
+        if c == 34 or c == 92:
+            byte_put(out, w, 92)
+            byte_put(out, w + 1, c)
+            w += 2
+        else:
+            if c == 10:
+                byte_put(out, w, 92)
+                byte_put(out, w + 1, 110)
+                w += 2
+            else:
+                if c == 13:
+                    byte_put(out, w, 92)
+                    byte_put(out, w + 1, 114)
+                    w += 2
+                else:
+                    if c == 9:
+                        byte_put(out, w, 92)
+                        byte_put(out, w + 1, 116)
+                        w += 2
+                    else:
+                        if c < 32:
+                            byte_put(out, w, 92)
+                            byte_put(out, w + 1, 117)
+                            byte_put(out, w + 2, 48)
+                            byte_put(out, w + 3, 48)
+                            byte_put(out, w + 4, byte(hexch, c / 16))
+                            byte_put(out, w + 5, byte(hexch, c % 16))
+                            w += 6
+                        else:
+                            byte_put(out, w, c)
+                            w += 1
+        i += 1
+    byte_put(out, w, 34)
+    byte_put(out, w + 1, 0)
+    return out
+
+# 导出为 JSON 对象：{ "节名": { "键": "值", ... }, ... }；全局节使用键名 ""
+# 同名节只导出一次（合并按 ini_get 首值语义；重复键在节内首次出现处取值，已出现键名跳过）
+def ini_to_json(s: str) -> str:
+    # 收集所有出现过的节名（含全局 ""）
+    nsec = ini_sections_count(s)
+    secs: [str] = list_new(nsec + 1)
+    ns = 0
+    gname = _ini_sub(s, 0, 0)
+    if ini_keys_count(s, "") > 0:
+        secs[ns] = clone(gname)
+        ns += 1
+    i = 0
+    while i < nsec:
+        nm = ini_section_at(s, i)
+        dup = false
+        j = 0
+        while j < ns:
+            if _ini_eq(secs[j], nm):
+                dup = true
+            j += 1
+        if dup == false:
+            secs[ns] = clone(nm)
+            ns += 1
+        free_str(nm)
+        i += 1
+    free_str(gname)
+
+    out = concat("{", "")
+    firstSec = true
+    si = 0
+    while si < ns:
+        sec = secs[si]
+        kc = ini_keys_count(s, sec)
+        if kc > 0:
+            if firstSec == false:
+                t0 = concat(out, ", ")
+                free_str(out)
+                out = t0
+            firstSec = false
+            ek = _ini_json_esc(sec)
+            t1 = concat(out, ek)
+            t2 = concat(t1, ": {")
+            free_str(out)
+            free_str(ek)
+            free_str(t1)
+            out = t2
+            firstKey = true
+            ki = 0
+            while ki < kc:
+                kn = ini_key_at(s, sec, ki)
+                # 只输出该节内第一次出现的键
+                earlier = false
+                ej = 0
+                while ej < ki:
+                    ep = ini_key_at(s, sec, ej)
+                    if _ini_eq(ep, kn):
+                        earlier = true
+                    free_str(ep)
+                    ej += 1
+                if earlier == false:
+                    if firstKey == false:
+                        c1 = concat(out, ", ")
+                        free_str(out)
+                        out = c1
+                    firstKey = false
+                    val = ini_get(s, sec, kn)
+                    jk = _ini_json_esc(kn)
+                    jv = _ini_json_esc(val)
+                    a1 = concat(out, jk)
+                    a2 = concat(a1, ": ")
+                    a3 = concat(a2, jv)
+                    free_str(out)
+                    free_str(jk)
+                    free_str(jv)
+                    free_str(a1)
+                    free_str(a2)
+                    out = a3
+                    free_str(val)
+                free_str(kn)
+                ki += 1
+            t3 = concat(out, " }")
+            free_str(out)
+            out = t3
+        si += 1
+    z = concat(out, "}")
+    free_str(out)
+    si = 0
+    while si < ns:
+        free_str(secs[si])
+        si += 1
+    return z

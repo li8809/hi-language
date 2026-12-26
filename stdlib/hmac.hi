@@ -1,0 +1,332 @@
+# Hi 标准库 —— hmac：RFC 2104 HMAC-SHA256 消息认证码（对照 Python hmac / Go crypto/hmac / OpenSSL HMAC）
+#
+# 纯 Hi 自包含实现。内部以 [int] 字节数组（0..255）传递原始摘要，规避 C 字符串遇 \0 截断的限制。
+# 密钥长度 > 64 字节时自动先取 SHA-256 压缩为 32 字节密钥（符合 RFC 2104 §2）。
+# 返回 hex 均为 64 位小写十六进制新分配串，调用方负责 free_str()。
+
+def _hm_rotr(x: int, n: int) -> int:
+    return ((x >> n) | (x << (32 - n))) & 4294967295
+
+def _hm_k(i: int) -> int:
+    if i == 0:
+        return 1116352408
+    if i == 1:
+        return 1899447441
+    if i == 2:
+        return 3049323471
+    if i == 3:
+        return 3921009573
+    if i == 4:
+        return 961987163
+    if i == 5:
+        return 1508970993
+    if i == 6:
+        return 2453635748
+    if i == 7:
+        return 2870763221
+    if i == 8:
+        return 3624381080
+    if i == 9:
+        return 310598401
+    if i == 10:
+        return 607225278
+    if i == 11:
+        return 1426881987
+    if i == 12:
+        return 1925078388
+    if i == 13:
+        return 2162078206
+    if i == 14:
+        return 2614888103
+    if i == 15:
+        return 3248222580
+    if i == 16:
+        return 3835390401
+    if i == 17:
+        return 4022224774
+    if i == 18:
+        return 264347078
+    if i == 19:
+        return 604807628
+    if i == 20:
+        return 770255983
+    if i == 21:
+        return 1249150122
+    if i == 22:
+        return 1555081692
+    if i == 23:
+        return 1996064986
+    if i == 24:
+        return 2554220882
+    if i == 25:
+        return 2821834349
+    if i == 26:
+        return 2952996808
+    if i == 27:
+        return 3210313671
+    if i == 28:
+        return 3336571891
+    if i == 29:
+        return 3584528711
+    if i == 30:
+        return 113926993
+    if i == 31:
+        return 338241895
+    if i == 32:
+        return 666307205
+    if i == 33:
+        return 773529912
+    if i == 34:
+        return 1294757372
+    if i == 35:
+        return 1396182291
+    if i == 36:
+        return 1695183700
+    if i == 37:
+        return 1986661051
+    if i == 38:
+        return 2177026350
+    if i == 39:
+        return 2456956037
+    if i == 40:
+        return 2730485921
+    if i == 41:
+        return 2820302411
+    if i == 42:
+        return 3259730800
+    if i == 43:
+        return 3345764771
+    if i == 44:
+        return 3516065817
+    if i == 45:
+        return 3600352804
+    if i == 46:
+        return 4094571909
+    if i == 47:
+        return 275423344
+    if i == 48:
+        return 430227734
+    if i == 49:
+        return 506948616
+    if i == 50:
+        return 659060556
+    if i == 51:
+        return 883997877
+    if i == 52:
+        return 958139571
+    if i == 53:
+        return 1322822218
+    if i == 54:
+        return 1537002063
+    if i == 55:
+        return 1747873779
+    if i == 56:
+        return 1955562222
+    if i == 57:
+        return 2024104815
+    if i == 58:
+        return 2227730452
+    if i == 59:
+        return 2361852424
+    if i == 60:
+        return 2428436474
+    if i == 61:
+        return 2756734187
+    if i == 62:
+        return 3204031479
+    if i == 63:
+        return 3329325298
+    return 0
+
+
+# 对 [int] 字节数组前 dlen 个字节（每元素 0..255）计算 SHA-256，返回 32 元素 [int] 原始摘要
+def _hm_sha256_bytes(data: [int], dlen: int) -> [int]:
+    n = dlen
+    if n < 0:
+        n = 0
+    total = n + 1
+    while total % 64 != 56:
+        total += 1
+    total += 8
+    msg = alloc_bytes(total + 1)
+    i = 0
+    while i < n:
+        byte_put(msg, i, data[i] & 255)
+        i += 1
+    byte_put(msg, n, 128)
+    i = n + 1
+    while i < total - 8:
+        byte_put(msg, i, 0)
+        i += 1
+    bits = n * 8
+    k = 0
+    while k < 8:
+        sh = (7 - k) * 8
+        byte_put(msg, total - 8 + k, (bits >> sh) & 255)
+        k += 1
+
+    h0 = 1779033703
+    h1 = 3144134277
+    h2 = 1013904242
+    h3 = 2773480762
+    h4 = 1359893119
+    h5 = 2600822924
+    h6 = 528734635
+    h7 = 1541459225
+
+    off = 0
+    while off < total:
+        w: [int] = list_new(64)
+        t = 0
+        while t < 16:
+            p = off + t * 4
+            v = (byte(msg, p) << 24) | (byte(msg, p + 1) << 16) | (byte(msg, p + 2) << 8) | byte(msg, p + 3)
+            w[t] = v & 4294967295
+            t += 1
+        while t < 64:
+            x = w[t - 15]
+            y = w[t - 2]
+            s0 = _hm_rotr(x, 7) ^ _hm_rotr(x, 18) ^ (x >> 3)
+            s1 = _hm_rotr(y, 17) ^ _hm_rotr(y, 19) ^ (y >> 10)
+            w[t] = (w[t - 16] + s0 + w[t - 7] + s1) & 4294967295
+            t += 1
+
+        a = h0
+        b = h1
+        c = h2
+        d = h3
+        e = h4
+        f = h5
+        g = h6
+        h = h7
+        t = 0
+        while t < 64:
+            S1 = _hm_rotr(e, 6) ^ _hm_rotr(e, 11) ^ _hm_rotr(e, 25)
+            ch = (e & f) ^ ((~e & 4294967295) & g)
+            t1 = (h + S1 + ch + _hm_k(t) + w[t]) & 4294967295
+            S0 = _hm_rotr(a, 2) ^ _hm_rotr(a, 13) ^ _hm_rotr(a, 22)
+            maj = (a & b) ^ (a & c) ^ (b & c)
+            t2 = (S0 + maj) & 4294967295
+            h = g
+            g = f
+            f = e
+            e = (d + t1) & 4294967295
+            d = c
+            c = b
+            b = a
+            a = (t1 + t2) & 4294967295
+            t += 1
+        h0 = (h0 + a) & 4294967295
+        h1 = (h1 + b) & 4294967295
+        h2 = (h2 + c) & 4294967295
+        h3 = (h3 + d) & 4294967295
+        h4 = (h4 + e) & 4294967295
+        h5 = (h5 + f) & 4294967295
+        h6 = (h6 + g) & 4294967295
+        h7 = (h7 + h) & 4294967295
+        off += 64
+
+    out: [int] = list_new(32)
+    V: [int] = list_new(8)
+    V[0] = h0
+    V[1] = h1
+    V[2] = h2
+    V[3] = h3
+    V[4] = h4
+    V[5] = h5
+    V[6] = h6
+    V[7] = h7
+    wi = 0
+    while wi < 8:
+        v = V[wi]
+        byte_put(msg, wi * 4, (v >> 24) & 255)
+        k = 1
+        while k < 4:
+            byte_put(msg, wi * 4 + k, (v >> (24 - k * 8)) & 255)
+            k += 1
+        wi += 1
+    wi = 0
+    while wi < 32:
+        out[wi] = byte(msg, wi)
+        wi += 1
+    free_str(msg)
+    return out
+
+# HMAC-SHA256，返回 64 位小写十六进制串（新分配，调用方 free_str）
+def hmac_sha256_hex(key: str, msg: str) -> str:
+    klen = len(key)
+    mlen = len(msg)
+    # 1. 规范化密钥为 64 字节 keyBlock（[int] 数组）
+    keyBlock: [int] = list_new(64)
+    i = 0
+    while i < 64:
+        keyBlock[i] = 0
+        i += 1
+    if klen > 64:
+        keyBytes: [int] = list_new(klen)
+        i = 0
+        while i < klen:
+            keyBytes[i] = byte(key, i)
+            i += 1
+        kd = _hm_sha256_bytes(keyBytes, klen)
+        i = 0
+        while i < 32:
+            keyBlock[i] = kd[i]
+            i += 1
+    else:
+        i = 0
+        while i < klen:
+            keyBlock[i] = byte(key, i)
+            i += 1
+
+    # 2. inner = SHA256((K ^ ipad) || msg)
+    innerBuf: [int] = list_new(64 + mlen)
+    i = 0
+    while i < 64:
+        innerBuf[i] = keyBlock[i] ^ 54
+        i += 1
+    i = 0
+    while i < mlen:
+        innerBuf[64 + i] = byte(msg, i)
+        i += 1
+    innerHash = _hm_sha256_bytes(innerBuf, 64 + mlen)
+
+    # 3. outer = SHA256((K ^ opad) || inner)
+    outerBuf: [int] = list_new(96)
+    i = 0
+    while i < 64:
+        outerBuf[i] = keyBlock[i] ^ 92
+        i += 1
+    i = 0
+    while i < 32:
+        outerBuf[64 + i] = innerHash[i]
+        i += 1
+    mac = _hm_sha256_bytes(outerBuf, 96)
+
+    out = alloc_bytes(65)
+    hexch = "0123456789abcdef"
+    i = 0
+    while i < 32:
+        v = mac[i]
+        byte_put(out, i * 2, byte(hexch, v / 16))
+        byte_put(out, i * 2 + 1, byte(hexch, v % 16))
+        i += 1
+    byte_put(out, 64, 0)
+    return out
+
+# 常量时间校验 expectedHex（64 位十六进制）是否等于消息的真实 HMAC-SHA256
+def hmac_sha256_verify(key: str, msg: str, expectedHex: str) -> bool:
+    calc = hmac_sha256_hex(key, msg)
+    ok = true
+    if len(expectedHex) != 64:
+        ok = false
+    diff = 0
+    i = 0
+    while i < 64:
+        if i < len(expectedHex):
+            diff = diff | (byte(calc, i) ^ byte(expectedHex, i))
+        i += 1
+    free_str(calc)
+    if diff != 0:
+        ok = false
+    return ok

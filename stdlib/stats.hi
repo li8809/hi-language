@@ -1,0 +1,235 @@
+# Hi 标准库 —— stats：统计工具（用 Hi 语言编写）
+# 基于 [int] 列表的常用统计函数。所有函数按值接收列表；
+# 若需保留原列表，请用 clone(xs) 传参。
+# 浮点返回值的打印遵循 Hi 规则：整数值的浮点省略小数部分（如 2.0 打印为 "2"）。
+
+# 求和
+def stats_sum(xs: [int]) -> int:
+    total = 0
+    for x in xs:
+        total += x
+    return total
+
+# 算术平均值（float）
+def stats_mean(xs: [int]) -> float:
+    n = len(xs)
+    if n == 0:
+        return 0.0
+    return f64(stats_sum(xs)) / f64(n)
+
+# 最大值（空列表返回 0）
+def stats_max(xs: [int]) -> int:
+    n = len(xs)
+    if n == 0:
+        return 0
+    best = xs[0]
+    i = 1
+    while i < n:
+        if xs[i] > best:
+            best = xs[i]
+        i += 1
+    return best
+
+# 最小值（空列表返回 0）
+def stats_min(xs: [int]) -> int:
+    n = len(xs)
+    if n == 0:
+        return 0
+    best = xs[0]
+    i = 1
+    while i < n:
+        if xs[i] < best:
+            best = xs[i]
+        i += 1
+    return best
+
+# 极差（max - min）
+def stats_range(xs: [int]) -> int:
+    return stats_max(clone(xs)) - stats_min(xs)
+
+# 总体方差（float）：mean((x - mean)^2)
+def stats_variance(xs: [int]) -> float:
+    n = len(xs)
+    if n == 0:
+        return 0.0
+    m = stats_mean(clone(xs))
+    acc = 0.0
+    for x in xs:
+        d = f64(x) - m
+        acc += d * d
+    return acc / f64(n)
+
+# 计数：等于 target 的元素个数
+def stats_count(xs: [int], target: int) -> int:
+    n = 0
+    for x in xs:
+        if x == target:
+            n += 1
+    return n
+
+# 正整数列表的最大公约数（全部元素的 gcd）
+def stats_gcd_all(xs: [int]) -> int:
+    n = len(xs)
+    if n == 0:
+        return 0
+    g = xs[0]
+    if g < 0:
+        g = -g
+    i = 1
+    while i < n:
+        a = g
+        b = xs[i]
+        if b < 0:
+            b = -b
+        while b != 0:
+            t = b
+            b = a % b
+            a = t
+        g = a
+        i += 1
+    return g
+
+# —— v1.9.0 新增统计函数 ——
+
+# 总体标准差 = sqrt(variance)
+def stats_stddev(xs: [int]) -> float:
+    return sqrt(stats_variance(xs))
+
+# 平方和
+def stats_sum_sq(xs: [int]) -> int:
+    total = 0
+    for x in xs:
+        total += x * x
+    return total
+
+# 中位数（升序后取中间；偶数个取中间两数平均，float）
+def stats_median(xs: [int]) -> float:
+    n = len(xs)
+    if n == 0:
+        return 0.0
+    # 本地插入排序（避免跨模块依赖 sort_asc）
+    ordered: [int] = list_new(n)
+    i = 0
+    while i < n:
+        ordered[i] = xs[i]
+        i += 1
+    j = 1
+    while j < n:
+        key = ordered[j]
+        k = j - 1
+        while k >= 0 and ordered[k] > key:
+            ordered[k + 1] = ordered[k]
+            k -= 1
+        ordered[k + 1] = key
+        j += 1
+    if n % 2 == 1:
+        return f64(ordered[n / 2])
+    return (f64(ordered[n / 2 - 1]) + f64(ordered[n / 2])) / 2.0
+
+# —— v1.1 交付增强新增 ——
+
+# 所有元素之积（空列表返回 1）
+def stats_product(xs: [int]) -> int:
+    result = 1
+    for x in xs:
+        result *= x
+    return result
+
+# 均方根 RMS = sqrt(平方和 / n)
+def stats_rms(xs: [int]) -> float:
+    n = len(xs)
+    if n == 0:
+        return 0.0
+    sq = stats_sum_sq(xs)
+    return sqrt(f64(sq) / f64(n))
+
+# —— 0.1.13 新增：分位数 / 众数 / 协方差 / 相关系数 ——
+
+# 返回升序拷贝（内部助手）
+def _stats_sorted(xs: [int]) -> [int]:
+    n = len(xs)
+    ordered: [int] = list_new(n)
+    i = 0
+    while i < n:
+        ordered[i] = xs[i]
+        i += 1
+    j = 1
+    while j < n:
+        key = ordered[j]
+        k = j - 1
+        while k >= 0 and ordered[k] > key:
+            ordered[k + 1] = ordered[k]
+            k -= 1
+        ordered[k + 1] = key
+        j += 1
+    return ordered
+
+# 百分位数（p 取 0..100，线性插值；空列表返回 0.0）
+def stats_percentile(xs: [int], p: int) -> float:
+    n = len(xs)
+    if n == 0:
+        return 0.0
+    if n == 1:
+        return f64(xs[0])
+    ordered = _stats_sorted(clone(xs))
+    q = f64(p)
+    if q < 0.0:
+        q = 0.0
+    if q > 100.0:
+        q = 100.0
+    pos = q / 100.0 * f64(n - 1)
+    lo = i32(floor(pos))
+    if lo < 0:
+        lo = 0
+    if lo > n - 1:
+        lo = n - 1
+    hi = lo + 1
+    if hi > n - 1:
+        hi = n - 1
+    frac = pos - f64(lo)
+    return f64(ordered[lo]) * (1.0 - frac) + f64(ordered[hi]) * frac
+
+# 众数（出现次数最多的元素；并列取先出现的；空列表返回 0）
+def stats_mode(xs: [int]) -> int:
+    n = len(xs)
+    if n == 0:
+        return 0
+    best = xs[0]
+    bestcnt = 0
+    i = 0
+    while i < n:
+        c = 0
+        j = 0
+        while j < n:
+            if xs[j] == xs[i]:
+                c += 1
+            j += 1
+        if c > bestcnt:
+            bestcnt = c
+            best = xs[i]
+        i += 1
+    return best
+
+# 总体协方差 cov(a, b)（长度取较短者）
+def stats_covariance(a: [int], b: [int]) -> float:
+    n = len(a)
+    if len(b) < n:
+        n = len(b)
+    if n == 0:
+        return 0.0
+    ma = stats_mean(clone(a))
+    mb = stats_mean(clone(b))
+    acc = 0.0
+    i = 0
+    while i < n:
+        acc += (f64(a[i]) - ma) * (f64(b[i]) - mb)
+        i += 1
+    return acc / f64(n)
+
+# 皮尔逊相关系数（任一序列方差为 0 时返回 0.0）
+def stats_correlation(a: [int], b: [int]) -> float:
+    sa = stats_stddev(clone(a))
+    sb = stats_stddev(clone(b))
+    if sa == 0.0 or sb == 0.0:
+        return 0.0
+    return stats_covariance(clone(a), clone(b)) / (sa * sb)

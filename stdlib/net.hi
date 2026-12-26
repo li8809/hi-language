@@ -1,0 +1,73 @@
+# net.hi —— Hi 标准库网络模块（v1.9.30）
+# 底层依赖编译器网络内置 net_get/net_post/net_status（libcurl easy API）。
+# 下载内容先落到临时文件，再经 read_file 读回为动态串（调用方需 free_str）。
+# 两个编译器（hi 与 hic）均支持。
+
+# GET：下载 url 到 path 文件，返回 HTTP 状态码（网络层失败为负值 CURLcode）。
+def net_download(url: str, path: str) -> int:
+    return net_get(clone(url), clone(path))
+
+# POST：携带 body 下载到 path 文件，返回 HTTP 状态码。
+def net_post_download(url: str, body: str, path: str) -> int:
+    return net_post(clone(url), clone(body), clone(path))
+
+extern "hi_shim_remove_all" net_shim_rm(p: str) -> int
+
+# 读取一个固定临时文件为字符串（内部辅助，调用方需 free_str 返回值）。
+def _read_tmp(path: str) -> str:
+    data = read_file(clone(path))
+    r = net_shim_rm(clone(path))
+    return data
+
+# GET 到字符串：成功返回响应体（需 free_str），网络失败返回空串。
+# 状态码可用 net_status() 读取。
+def net_get_string(url: str) -> str:
+    rc = net_get(clone(url), "/tmp/.hi_net_get.tmp")
+    if rc < 0:
+        return ""
+    return _read_tmp("/tmp/.hi_net_get.tmp")
+
+# POST 到字符串：成功返回响应体（需 free_str），网络失败返回空串。
+def net_post_string(url: str, body: str) -> str:
+    rc = net_post(clone(url), clone(body), "/tmp/.hi_net_post.tmp")
+    if rc < 0:
+        return ""
+    return _read_tmp("/tmp/.hi_net_post.tmp")
+
+# 最近一次网络请求状态码
+def net_last_status() -> int:
+    return net_status()
+
+
+# —— v2.0 服务端内置（POSIX socket，Linux/macOS） ——
+
+# 在指定端口监听，返回监听 fd（>0 成功，-1 失败）。
+def net_listen_port(port: int) -> int:
+    return net_listen(port)
+
+# 接受一个连接，返回客户端 fd（失败 -1）。
+def net_accept_conn(fd: int) -> int:
+    return net_accept(fd)
+
+# 从 fd 接收最多 n 字节，返回字符串（需 free_str）。
+def net_recv_str(fd: int, n: int) -> str:
+    return net_recv(fd, n)
+
+# 向 fd 发送字符串，返回发送字节数。
+def net_send_str(fd: int, s: str) -> int:
+    return net_send(fd, s)
+
+# 关闭 fd。
+def net_close_fd(fd: int) -> int:
+    return net_close(fd)
+
+# 一次性 HTTP echo：监听 port，接受一个连接，回显收到的内容，关闭。
+# 用于快速验证网络服务端能力（阻塞，直到一个客户端连接）。
+def net_echo_once(port: int) -> int:
+    fd = net_listen(port)
+    cfd = net_accept(fd)
+    data = net_recv(cfd, 4096)
+    net_send(cfd, data)
+    net_close(cfd)
+    net_close(fd)
+    return 0

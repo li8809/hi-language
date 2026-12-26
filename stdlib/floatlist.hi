@@ -1,0 +1,80 @@
+# Hi 标准库 —— floatlist：[float] 浮点列表常用工具（0.1.5 新增）
+#
+# 设计约束（简化所有权 + hic 后端 atomic 槽）：
+#   - 列表按值/move 传递；调用后仍需原列表请用 clone(xs)。
+#   - 迭代统一用 `for i in range(len(xs))` + `xs[i]`，不用 `for x in xs:`
+#     （后者对 float 数组的后端的降级路径尚未覆盖，用下标法可双端一致）。
+#   - 底层元素存于 i64 原子槽，读写经 fbits/fval 做 bitcast，本模块已封装，
+#     调用者无需关心。
+# 所有函数双端（hi 0.1.5 / hic 0.1.5）逐字一致。
+
+# 求和
+def flt_sum(xs: [float]) -> float:
+    total = 0.0
+    for i in range(len(xs)):
+        total += xs[i]
+    return total
+
+# 算术平均值（空列表返回 0.0）
+def flt_mean(xs: [float]) -> float:
+    n = len(xs)
+    if n == 0:
+        return 0.0
+    return flt_sum(xs) / f64(n)
+
+# 最大值（空列表返回 0.0）
+def flt_max(xs: [float]) -> float:
+    n = len(xs)
+    if n == 0:
+        return 0.0
+    best = xs[0]
+    i = 1
+    while i < n:
+        if xs[i] > best:
+            best = xs[i]
+        i += 1
+    return best
+
+# 最小值（空列表返回 0.0）
+def flt_min(xs: [float]) -> float:
+    n = len(xs)
+    if n == 0:
+        return 0.0
+    best = xs[0]
+    i = 1
+    while i < n:
+        if xs[i] < best:
+            best = xs[i]
+        i += 1
+    return best
+
+# 说明：返回新 [float] 的函数（如逐元素 scale/add/reverse）暂不提供——
+# hic 后端在「函数内新建 float 数组 + 写入含数组元素的复合表达式」路径上
+# 存在降级边界（复合 rhs 的乘号被截断），属已知限制（见 0.1.5 技术说明）。
+# 简单常量写入 `xs[i] = 1.5` 与读取聚合均正常。
+
+# 点积
+def flt_dot(a: [float], b: [float]) -> float:
+    total = 0.0
+    for i in range(len(a)):
+        total += a[i] * b[i]
+    return total
+
+# 查找元素下标（容差比较），未找到返回 -1
+def flt_index_of(xs: [float], target: float, eps: float) -> int:
+    n = len(xs)
+    for i in range(n):
+        d = xs[i] - target
+        if d < 0.0:
+            d = 0.0 - d
+        if d <= eps:
+            return i
+    return -1
+
+# 平方和
+def flt_sum_squares(xs: [float]) -> float:
+    total = 0.0
+    for i in range(len(xs)):
+        v = xs[i]
+        total += v * v
+    return total

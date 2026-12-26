@@ -1,0 +1,9 @@
+# 递归斐波那契 —— 验证函数调用、递归、算术、控制流
+
+def fib(n: int) -> int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+def main():
+    print(fib(30))

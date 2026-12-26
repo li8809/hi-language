@@ -1,0 +1,22 @@
+# 0.1.2 两个 P0 bug 修复验证示例
+# 双编译器（hi / hic）运行结果应逐字一致。
+
+def choose(flag: bool, n: int) -> int:
+    if flag:
+        return n
+    return 0 - n
+
+def make_seq(base: int) -> [int]:
+    xs = [base, base + 1, base + 2]
+    return xs
+
+def main():
+    # 修复1：bool 字面量作多参数实参（原 hic 发射为 i64 0，得 False/0）
+    print("choose(true, 5) =", choose(true, 5))
+    print("choose(false, 5) =", choose(false, 5))
+
+    # 修复2：函数返回数组后直接下标（原 hic 得 1/1/1）
+    ys = make_seq(10)
+    print("ys[0] =", ys[0])
+    print("ys[1] =", ys[1])
+    print("ys[2] =", ys[2])

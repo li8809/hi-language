@@ -1,0 +1,48 @@
+# borrow_flow.hi —— 借用流的三个边界（K5 / K9 / K4）
+#
+# 1) 早返回：`if flag: return b` 之后还能继续用 b（分支敏感 move 分析）
+# 2) 借用实参进 struct：字段自动深拷贝，调用方与字段各持一份，不再 double free
+# 3) clone 集合元素后 free_str：只有可证明为堆的串才真正释放，常量不再触发 invalid pointer
+#
+# 期望输出（两端逐字一致）：
+#   B
+#   red
+#   red
+#   3
+#   green
+#   7
+
+struct Pair:
+    tags: [str]
+    n: int
+
+def first_or(buf: str, flag: bool) -> str:
+    if flag == true:
+        return buf
+    byte_put(buf, 0, 66)
+    return buf
+
+def make_pair(xs: [str], m: int) -> Pair:
+    return Pair(xs, m)
+
+def main():
+    # 1) 早返回（K5）：false 分支走 byte_put，返回修改后的 buf
+    buf = alloc_bytes(4)
+    byte_put(buf, 0, 65)
+    byte_put(buf, 1, 0)
+    print(first_or(buf, false))
+
+    # 3) clone 后释放（K4）：xs[0] 是字面量，clone 共享指针，free_str 不应 abort
+    xs: [str] = list_new(3)
+    xs[0] = "red"
+    xs[1] = "green"
+    t = clone(xs[0])
+    print(t)
+    free_str(t)
+    print(xs[0])
+
+    # 2) 借用实参进 struct（K9）：p.tags 是独立副本，p.n 正常
+    p = make_pair(xs, 7)
+    print(len(p.tags))
+    print(p.tags[1])
+    print(p.n)

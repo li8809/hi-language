@@ -1,0 +1,57 @@
+# ffi_abi.hi —— 0.1.9 ABI：带位宽的 C 整数（i32 / u32 / size_t）与 Hi 的 int 互操作
+#
+# 背景：Hi 的 int 是 i64，而 POSIX / Win32 的 int 多是 i32。
+# 直接把 i64 传给 i32 形参，LLVM 会直接拒绝：
+#   Call parameter type does not match function signature!
+#   i64 9999 / i32 %call3 = call i32 @close(i64 9999)
+#
+# 现在 extern 声明里可以写明位宽。编译器为它生成一层 ABI 包装：
+#   形参 i64 → trunc → 调 C 符号 → sext / zext → i64 返回
+# Hi 侧看到的仍是普通 i64 函数，所以**调用点不需要任何改变**。
+#
+# 用法约束（两端一致）：
+#   1. 带窄整型的 extern，Hi 侧名字必须与链接名不同（否则包装函数与原符号撞名）。
+#      统一用 c_ 前缀就不会撞。
+#   2. i64 / u64 / size_t 在 LP64 下与 Hi 的 int 同宽，只起标注作用、零成本，
+#      不生成包装。
+
+extern "open"     c_open(path: ptr, flags: i32, mode: u32) -> i32
+extern "write"    c_write(fd: i32, buf: ptr, n: size_t) -> ssize_t
+extern "read"     c_read(fd: i32, buf: ptr, n: size_t) -> ssize_t
+extern "close"    c_close(fd: i32) -> i32
+extern "strlen"   c_strlen(s: str) -> size_t
+extern "strchr"   c_strchr(s: str, c: i32) -> str
+extern "snprintf" c_snprintf(buf: ptr, n: size_t, fmt: ptr, v: i32) -> i32
+extern "toupper"  c_toupper(c: i32) -> i32
+
+def main():
+    # 1) size_t：只标注、不转换
+    print(c_strlen("hello, abi"))
+
+    # 2) i32 形参 + i32 返回：真实文件往返（O_WRONLY|O_CREAT|O_TRUNC = 577，0644 = 420）
+    msg = alloc_bytes(64)
+    byte_put(msg, 0, 65)
+    byte_put(msg, 1, 66)
+    byte_put(msg, 2, 67)
+    fd = c_open("/tmp/hi_abi_demo.txt", 577, 420)
+    print(fd > 0)
+    print(c_write(fd, msg, 3))
+    print(c_close(fd))
+
+    fd2 = c_open("/tmp/hi_abi_demo.txt", 0, 0)
+    print(fd2 > 0)
+    rd = alloc_bytes(64)
+    print(c_read(fd2, rd, 3))
+    print(byte(rd, 0))
+    print(c_close(fd2))
+
+    # 3) 返回 str（底层 ptr）+ i32 形参：包装层要处理「窄形参 + 指针返回」
+    print(c_strchr("hello", 108))
+
+    # 4) 变参：size_t 与 i32 混在同一条声明里
+    b = alloc_bytes(64)
+    print(c_snprintf(b, 64, "n=%d", 42))
+    print(b)
+
+    # 5) 返回 i32 的字符函数（i32 → i64 有符号扩展）
+    print(c_toupper(97))

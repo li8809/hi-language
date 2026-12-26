@@ -1,0 +1,18 @@
+# 泛型实参类型推断示例（阶段 3：免写尖括号实例化）
+# id 传整数/字符串/浮点，pair 传两个字面量，均自动推导类型。
+# 仍支持显式写法；变量实参等无法推断的场景保留显式标注。
+# 注意：注释中不要写具体的实例化文本，hic 本体 pass 会扫描全文的 ::<...>。
+
+def id<T>(x: T) -> T:
+    return x
+
+def pair<T, U>(a: T, b: U) -> T:
+    return a
+
+def main():
+    print(id(42))
+    print(id("hello"))
+    print(id(3.5))
+    print(pair(7, "x"))
+    print(pair("y", 9))
+    print(id::<int>(100))

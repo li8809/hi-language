@@ -1,0 +1,2 @@
+def main():
+    print("hello hiide v1.2")

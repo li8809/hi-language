@@ -1,0 +1,30 @@
+# Result<T, E> 与 ? 错误传播示例（0.2 #10）
+# 运行：hi run examples/result_demo.hi / hic run examples/result_demo.hi
+
+def safe_div(a: int, b: int) -> Result<int, str>:
+    if b == 0:
+        return err("divide by zero")
+    return ok(a / b)
+
+def calc(a: int, b: int) -> Result<int, str>:
+    q: int = safe_div(a, b)?
+    return ok(q * 10 + 1)
+
+def find_user(name: str) -> Result<str, int>:
+    if len(name) == 0:
+        return err(404)
+    return ok(concat("user:", name))
+
+def show_user(name: str) -> Result<str, int>:
+    u: str = find_user(name)?
+    return ok(concat(u, "!"))
+
+def main():
+    print(is_ok(safe_div(8, 2)), unwrap_int(safe_div(8, 2)))
+    print(is_err(safe_div(8, 0)), unwrap_err_str(safe_div(8, 0)))
+    print(unwrap_int(calc(20, 4)))
+    print(unwrap_err_str(calc(20, 0)))
+    print(unwrap_str(show_user("bob")))
+    print(unwrap_err_int(show_user("")))
+    r = ok(1.5)
+    print(unwrap_float(r))

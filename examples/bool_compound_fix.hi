@@ -1,0 +1,26 @@
+# 0.1.4 验收：hic 本体修复「比较/and 复合结果作为值发射为 0」的 P1 bug
+# 期望（hi 与 hic 双端逐字一致）：
+#   False
+#   True
+#   True
+#   True
+#   if-and-ok
+def main():
+    a = 3
+    b = 5
+    c = 8
+    d = 2
+    # 复合比较 and 直接作为 print 参数（修复前 hic 发射为 0）
+    print(a >= b and c <= d)
+    print(a < b and c > d)
+    # 比较结果存入 bool 变量后 and
+    p = a < b
+    q = c > d
+    r = p and q
+    print(r)
+    # 复合 and 整体存入变量（修复前 hic 发射为 0）
+    r2 = a < b and c > d
+    print(r2)
+    # if 条件内 and（修复前已正常，作为回归基线）
+    if a < b and c > d:
+        print("if-and-ok")

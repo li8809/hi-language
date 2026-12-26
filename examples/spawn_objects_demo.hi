@@ -1,0 +1,35 @@
+# spawn_objects_demo.hi —— 0.2 #11：spawn 传对象（按值深拷贝跨线程）
+#
+# 跨线程参数支持 str、[T] 列表与 struct：
+#   - str 在 spawn 处复制为新堆串，worker 使用独立副本；
+#   - 列表在 spawn 处克隆元素缓冲，worker 修改副本不影响调用方；
+#   - struct 按字段值传递（嵌套 struct / str / 列表字段同样适用）。
+# 返回类型第一版支持 标量 / void / str。
+
+struct Task:
+    name: str
+    weight: int
+
+def describe(name: str, items: [int]) -> str:
+    s = 0
+    i = 0
+    while i < len(items):
+        s += items[i]
+        i += 1
+    return concat(name, concat(":", i2s(s)))
+
+def score(t: Task) -> int:
+    return t.weight * 10 + len(t.name)
+
+async def shout(word: str) -> str:
+    return concat(word, "!")
+
+def main():
+    items = [1, 2, 3]
+    t1 = spawn describe("sum", items)
+    print(join(t1))
+    t2 = spawn score(Task("job", 4))
+    print(join(t2))
+    t3 = spawn shout("go")
+    print(join(t3))
+    print(len(items), items[0])

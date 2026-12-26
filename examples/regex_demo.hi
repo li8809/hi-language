@@ -1,0 +1,23 @@
+# regex 标准库示例（0.1.3 新增）
+# 轻量回溯正则：. * + ? ^ $ [] [^] \d \w \s 与转义，按字节工作。
+# 生产编译器 hi / 自举编译器 hic 双端逐字一致。
+
+use "regex"
+
+def main():
+    # 全串匹配
+    print(regex_match("a.c", "abc"))
+    print(regex_match("a.c", "ac"))
+    # 量词
+    print(regex_match("ab*c", "abbbc"))
+    print(regex_match("ab+c", "ac"))
+    print(regex_match("ab?c", "ac"))
+    # 字符类 / 否定类 / 转义类
+    print(regex_match("[a-z]+", "hello"))
+    print(regex_match("[^0-9]+", "abc"))
+    print(regex_match("\\d+", "12345"))
+    # 锚点
+    print(regex_match("a$", "ba"))
+    # 查找首次匹配起点（-1 表示未找到）
+    print(regex_search("bc", "abcde"))
+    print(regex_search("^ab", "abc"))

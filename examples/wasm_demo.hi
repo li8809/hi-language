@@ -1,0 +1,52 @@
+# WASM / Web 演示（0.1.9 · 0.2 第六步 #13）
+#
+# 纯计算 + 字符串 + 列表 + dict/strbuf，适合编译到 wasm32：
+#   hi web run examples/wasm_demo.hi
+#   hi web build examples/wasm_demo.hi -o dist
+#   hic web build examples/wasm_demo.hi -o dist
+# 产物 dist/ 包含 app.wasm、hi_runtime.js、run.js、index.html
+def fib(n: int) -> int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+def is_prime(n: int) -> bool:
+    if n < 2:
+        return false
+    i = 2
+    while i * i <= n:
+        if n % i == 0:
+            return false
+        i = i + 1
+    return true
+
+def main():
+    print("== Hi on WebAssembly ==")
+    print("fib(20) =", fib(20))
+    print("素数(<=50):")
+    out = ""
+    n = 2
+    while n <= 50:
+        if is_prime(n):
+            out = out + i2s(n) + " "
+        n = n + 1
+    print(out)
+    xs = [5, 2, 9, 1, 7]
+    total = 0
+    mx = 0
+    for x in xs:
+        total = total + x
+        if x > mx:
+            mx = x
+    print("列表 sum =", total, "max =", mx)
+    d: dict = dict_new(8)
+    d = dict_put(d, "lang", "Hi")
+    d = dict_put(d, "target", "wasm32")
+    print("dict:", dict_get(d, "lang"), dict_get(d, "target"), dict_len(d))
+    dict_free(d)
+    sb = strbuf_new(8)
+    sb = strbuf_append(sb, "hello")
+    sb = strbuf_append(sb, " ")
+    sb = strbuf_append(sb, "web")
+    print("strbuf:", strbuf_str(sb))
+    strbuf_free(sb)

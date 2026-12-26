@@ -1,0 +1,27 @@
+# 标准库扩展示例：stats（统计）+ sort（排序与查找）
+use "stats"
+use "sort"
+
+def main():
+    xs = [5, 3, 8, 1, 3, 9]
+
+    # ---- stats ----
+    print(stats_sum(clone(xs)))
+    print(stats_mean(clone(xs)))
+    print(stats_max(clone(xs)))
+    print(stats_min(clone(xs)))
+    print(stats_range(clone(xs)))
+    print(stats_variance(clone(xs)))
+    print(stats_count(clone(xs), 3))
+
+    # ---- sort ----
+    asc = sort_asc(clone(xs))
+    print(asc[0], asc[1], asc[2], asc[3], asc[4], asc[5])
+    is_asc = sort_is_asc(clone(asc))
+    print(is_asc)
+    desc = sort_desc(clone(xs))
+    print(desc[0], desc[5])
+    r1 = sort_binary_search(clone(asc), 8)
+    r2 = sort_binary_search(asc, 7)
+    print(r1, r2)
+    print(sort_nth(clone(xs), 2))

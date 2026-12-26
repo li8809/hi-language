@@ -1,0 +1,40 @@
+# native_containers.hi —— 0.2 原生 dict / strbuf（编译器内建，无需 use）
+#
+# dict：开放寻址哈希表，不透明句柄，put/del 返回（可能扩容后的）句柄需接回。
+# strbuf：可增长字符串构建器，append 摊销 O(1)，strbuf_str 取内部指针（借用）。
+#
+# 期望输出（两端逐字一致）：
+#   12 True False
+#   v3 fallback
+#   V3 12
+#   11 False
+#   11 34
+#   10 hello!2026 True
+#   0
+def main():
+    # ---- dict：自动扩容 + 覆盖 + 删除 ----
+    d: dict = dict_new(4)
+    i = 0
+    while i < 12:
+        d = dict_put(d, concat("k", i2s(i)), concat("v", i2s(i)))
+        i += 1
+    print(dict_len(d), dict_has(d, "k7"), dict_has(d, "nope"))
+    print(dict_get(d, "k3"), dict_get_or(d, "nope", "fallback"))
+    d = dict_put(d, "k3", "V3")
+    print(dict_get(d, "k3"), dict_len(d))
+    d = dict_del(d, "k0")
+    print(dict_len(d), dict_has(d, "k0"))
+    ks = dict_keys_join(d, 44)
+    print(dict_len(d), len(ks))
+    free_str(ks)
+    dict_free(d)
+
+    # ---- strbuf：可增长追加 + 清空 ----
+    b: strbuf = strbuf_new(4)
+    b = strbuf_append(b, "hello")
+    b = strbuf_push(b, 33)
+    b = strbuf_append_int(b, 2026)
+    print(strbuf_len(b), strbuf_str(b), strbuf_cap(b) >= 16)
+    b = strbuf_clear(b)
+    print(strbuf_len(b))
+    strbuf_free(b)

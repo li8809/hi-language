@@ -1,0 +1,171 @@
+# 三编译器综合压力测试（Python / hi(Rust) / hic 三端逐字一致）
+# 覆盖：递归、结构体、泛型、插入排序、二分查找、浮点统计、位运算、
+#       比较+and/or 复合值、字符串库、[float] 数组(floatlist 0.1.5)。
+# 约定：浮点按 %.6g 输出；int/int 为整除；move 类型每次传参用 clone 或重建。
+
+use "math"
+use "string"
+use "sort"
+use "floatlist"
+
+struct Point:
+    x: int
+    y: int
+
+# ---------- 数论递归 ----------
+def myfib(n: int) -> int:
+    if n < 2:
+        return n
+    return myfib(n - 1) + myfib(n - 2)
+
+def mygcd(a: int, b: int) -> int:
+    while b != 0:
+        t = b
+        b = a % b
+        a = t
+    return a
+
+def myfact(n: int) -> int:
+    if n <= 1:
+        return 1
+    return n * myfact(n - 1)
+
+def myisprime(n: int) -> bool:
+    if n < 2:
+        return false
+    if n == 2:
+        return true
+    if n % 2 == 0:
+        return false
+    d = 3
+    while d * d <= n:
+        if n % d == 0:
+            return false
+        d += 2
+    return true
+
+# ---------- 结构体几何 ----------
+def abs_i(x: int) -> int:
+    if x < 0:
+        return -x
+    return x
+
+def dist2(a: Point, b: Point) -> int:
+    dx = a.x - b.x
+    dy = a.y - b.y
+    return dx * dx + dy * dy
+
+def manhattan(a: Point, b: Point) -> int:
+    return abs_i(a.x - b.x) + abs_i(a.y - b.y)
+
+# ---------- 泛型 ----------
+def id<T>(x: T) -> T:
+    return x
+
+# ---------- 数组：插入排序 ----------
+def insert_sort(xs: [int]) -> [int]:
+    n = len(xs)
+    out: [int] = list_new(n)
+    i = 0
+    while i < n:
+        out[i] = xs[i]
+        i += 1
+    j = 1
+    while j < n:
+        key = out[j]
+        k = j - 1
+        while k >= 0 and out[k] > key:
+            out[k + 1] = out[k]
+            k -= 1
+        out[k + 1] = key
+        j += 1
+    return out
+
+def main():
+    print("== number theory ==")
+    print("fib20", myfib(20))
+    print("fact12", myfact(12))
+    print("gcd", mygcd(1071, 462))
+    pc = 0
+    ps = 0
+    n = 1
+    while n <= 50:
+        if myisprime(n):
+            pc += 1
+            ps += n
+        n += 1
+    print("prime_count", pc)
+    print("prime_sum", ps)
+
+    print("== geometry ==")
+    g1 = Point(0, 0)
+    g2 = Point(3, 4)
+    print("dist2_01", dist2(g1, g2))
+    g3 = Point(3, 4)
+    g4 = Point(6, 0)
+    print("manhattan", manhattan(g3, g4))
+
+    print("== array & stats ==")
+    xs0 = [12, 7, 23, 9, 15, 4]
+    ordered = insert_sort(clone(xs0))
+    print("sorted", ordered[0], ordered[1], ordered[2], ordered[3], ordered[4], ordered[5])
+    print("bsearch_23", sort_binary_search(clone(ordered), 23))
+    print("bsearch_8", sort_binary_search(clone(ordered), 8))
+    s = 0.0
+    i = 0
+    while i < 6:
+        s += xs0[i]
+        i += 1
+    mean = s / 6
+    print("mean", mean)
+    v = 0.0
+    i = 0
+    while i < 6:
+        d = xs0[i] - mean
+        v += d * d
+        i += 1
+    var = v / 6
+    print("variance", var)
+    print("stddev", fsqrt(var))
+
+    print("== bits ==")
+    bx = 12
+    by = 10
+    print("xor", bx ^ by)
+    print("shl", 3 << 4)
+    print("band", 240 & 60)
+    print("bnot", ~5)
+
+    print("== logic ==")
+    lx = 5
+    ly = 8
+    print("cmp", lx < ly)
+    if lx < ly and ly > 0:
+        print("and_ok", 1)
+    else:
+        print("and_ok", 0)
+    if lx > ly or lx < 0:
+        print("or_ok", 0)
+    else:
+        print("or_ok", 1)
+
+    print("== string ==")
+    print("upper", str_upper("hello"))
+    print("lower", str_lower("WORLD"))
+    print("find", str_find("hello world", "world"))
+    print("repeat", str_repeat("ab", 3))
+
+    print("== generic ==")
+    print("gid", id(42))
+    print("gidf", id(3.5))
+    print("gids", id("hi"))
+
+    print("== float array (0.1.5) ==")
+    fs = [1.5, 2.5, 3.5]
+    print("f0", fs[0])
+    print("f2", fs[2])
+    print("flt_sum", flt_sum(clone(fs)))
+    print("flt_mean", flt_mean(clone(fs)))
+    print("flt_max", flt_max(clone(fs)))
+    fs2 = [2.0, 2.0, 2.0]
+    print("flt_dot", flt_dot(clone(fs), fs2))

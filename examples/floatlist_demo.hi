@@ -1,0 +1,15 @@
+# 0.1.5 验收：float 数组（字面量 + 标准库 floatlist）
+# 双端应逐字一致
+use "floatlist"
+
+def main():
+    xs = [1.5, 2.5, 3.5]
+    print(xs[0])
+    print(xs[2])
+    print(flt_sum(clone(xs)))
+    print(flt_mean(clone(xs)))
+    print(flt_max(clone(xs)))
+    print(flt_min(clone(xs)))
+    ys = [2.0, 2.0, 2.0]
+    print(flt_dot(clone(xs), ys))
+    print(flt_sum_squares(clone(xs)))

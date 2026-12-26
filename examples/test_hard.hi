@@ -1,0 +1,57 @@
+# 第三档（困难）：浮点数学 + 统计 + 字符串处理 + 文件 IO 综合
+# 目标：验证两个编译器在多模块协同、动态字符串、浮点格式、数组统计上的一致性。
+
+use "math"
+use "stats"
+use "string"
+use "io"
+
+def main():
+    # —— 浮点数学（输出格式与 Python 的 %.6g 对齐）——
+    r90 = radians(90.0)
+    r180 = radians(180.0)
+    print("sin90 =", sin(r90))
+    print("cos180 =", cos(r180))
+    print("sqrt2 =", fsqrt(2.0))
+    print("hypot =", hypot(3.0, 4.0))
+    print("floor =", floor(2.9))
+    print("ceil =", ceil(2.1))
+    print("round =", round(2.6))
+
+    # —— 数组统计 ——
+    xs: [int] = list_new(6)
+    xs[0] = 12
+    xs[1] = 7
+    xs[2] = 23
+    xs[3] = 9
+    xs[4] = 15
+    xs[5] = 4
+    print("mean =", stats_mean(clone(xs)))
+    v = stats_variance(clone(xs))
+    print("variance =", v)
+    print("stddev =", sqrt(v))
+    print("median =", stats_median(clone(xs)))
+    print("sum_sq =", stats_sum_sq(clone(xs)))
+
+    # —— 字符串处理 ——
+    seg = str_split_nth("apple,banana,cherry", 44, 1)
+    print("seg =", seg)
+    free_str(seg)
+    joined = str_join2("x", "y", 45)
+    print("joined =", joined)
+    free_str(joined)
+    up = str_upper("hi")
+    print("upper =", up)
+    free_str(up)
+    print("find =", str_find("hello world", "world"))
+
+    # —— 文件 IO ——
+    path = "/tmp/hi_level3_v1.0.txt"
+    write_all(clone(path), "alpha\nbeta\ngamma\n")
+    print("size =", file_size(clone(path)))
+    print("lines =", read_lines_count(clone(path)))
+    data = read_all(clone(path))
+    print("first_byte =", byte(data, 0))
+    free_str(data)
+    append_all(clone(path), "delta\n")
+    print("lines2 =", read_lines_count(clone(path)))

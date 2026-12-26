@@ -1,0 +1,15 @@
+# 泛型单态化示例（阶段 1：显式实例化）
+# 语法：def name<T>(...)，调用 name::<type>(...)
+
+def id<T>(x: T) -> T:
+    return x
+
+def pair<T, U>(a: T, b: U) -> T:
+    return a
+
+def main():
+    print(id::<int>(42))
+    print(id::<str>("hello"))
+    print(id::<float>(3.5))
+    print(pair::<int, str>(7, "x"))
+    print(pair::<str, int>("y", 9))

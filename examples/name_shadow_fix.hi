@@ -1,0 +1,38 @@
+# 回归用例：内置名与同名局部变量不得混淆（两条自举阻断缺陷的最小复现）
+#  (1) FIX-BIFCALL：局部变量名与内置函数同名（argc/len/byte/concat/...）时，
+#      旧 hic 把这些标识符当内置调用发射，局部变量读写丢失（含生成非法 IR 的情形）。
+#  (2) FIX-RETARR2：[str] 数组元素读取漏 sval()，元素指针被当整数下标使用，
+#      自举 C 代在 expand_arrays 段错误；`len(xs[0])` 这类写法即触发。
+# 期望输出（hi 与 hic 逐字一致）：
+#   shadow = 36
+#   sval = 10
+#   total = 30
+#   elem0 = alpha | len0 = 5
+#   elem1 = beta | len1 = 4
+#   strlen_sum = 9
+
+def shadow(argc: int, len: int) -> int:
+    byte = argc * 2
+    i2s = len + 1
+    concat = byte + i2s
+    clone = concat * 3
+    return clone
+
+def main():
+    argv = 4
+    system = 6
+    sval = argv + system
+    print("shadow =", shadow(3, 5))
+    print("sval =", sval)
+    total = 0
+    i = 0
+    while i < 3:
+        total += sval
+        i += 1
+    print("total =", total)
+    xs: [str] = list_new(4)
+    xs[0] = "alpha"
+    xs[1] = "beta"
+    print("elem0 =", xs[0], "| len0 =", len(xs[0]))
+    print("elem1 =", xs[1], "| len1 =", len(xs[1]))
+    print("strlen_sum =", len(xs[0]) + len(xs[1]))

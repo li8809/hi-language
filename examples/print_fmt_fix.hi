@@ -1,0 +1,15 @@
+# 回归用例：字符串字面量里的 "=" 与 "[" "]" 不得被预处理器误判
+#  - expand_struct / expand_listfor 找赋值号必须跳过字符串
+#  - expand_arrays 第一遍数组声明扫描必须跳过字符串
+# 期望输出（hi 与 hic 逐字一致）：
+#   arr = [ 1 2 ]
+#   kv = [ a x ]
+#   eq line = 3 == 3
+#   real: 10 20
+
+def main():
+    print("arr = [", 1, 2, "]")
+    print("kv = [", "a", "x", "]")
+    print("eq line =", 3, "==", 3)
+    xs: [int] = [10, 20]
+    print("real:", xs[0], xs[1])

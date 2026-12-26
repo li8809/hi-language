@@ -1,0 +1,42 @@
+# 0.2 #9：闭包 / 一等函数 / 间接调用 示例
+# 运行：HI_STDLIB=stdlib bin/hi_v0.1.8 run examples/closure_demo.hi
+
+def apply(f: fn(int) -> int, x: int) -> int:
+    return f(x)
+
+def make_adder(n: int) -> fn(int) -> int:
+    return fn(x: int) -> int: x + n
+
+def pick(flag: bool) -> fn(int) -> int:
+    if flag:
+        return fn(x: int) -> int: x + 100
+    return fn(x: int) -> int: x - 100
+
+struct Box:
+    fnv: fn(int) -> int
+
+def inc(x: int) -> int:
+    return x + 1
+
+def main():
+    add5 = make_adder(5)
+    print(add5(10), apply(add5, 7))
+    up = pick(true)
+    dn = pick(false)
+    print(up(7), dn(7))
+    base = 10
+    scale = fn(x: int) -> int: x * base
+    base = 999
+    print(scale(3))
+    h: fn(float) -> float = fn(x: float) -> float: x * 1.5
+    print(h(4.0))
+    b = Box(inc)
+    bf = b.fnv
+    print(bf(41))
+    p = fn(flag: bool) -> bool: not flag
+    print(p(true), p(false))
+    tag = "k="
+    sf: fn(int) -> str = fn(x: int) -> str: concat(tag, i2s(x))
+    print(sf(9))
+    show = fn(x: int) -> void: print("show", x)
+    show(3)

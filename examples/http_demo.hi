@@ -1,0 +1,83 @@
+# http_demo.hi —— HTTP/1.1 服务栈（协议解析 / 路由 / 中间件 / 响应 / 线程池）
+#
+# 直接运行（无参数）：离线演示——解析请求、路由匹配、分发 handler、构造响应，输出确定性结果。
+# 启动真实服务：./http_demo serve [端口]   （默认 8080；Ctrl+C 或 SIGTERM 优雅退出）
+#
+# 期望输出（两端逐字一致）：
+#   GET /users/42 -> 200 application/json; charset=utf-8 {"id":"42","q":"中 文"}
+#   GET /users/42 (DELETE) -> 405 Allow=GET
+#   GET /files/a/b.txt -> 200 text/plain; charset=utf-8 x=1
+#   GET /missing -> 404 Not Found
+#   url: a%20b%2Bc | a b+c | 中 文
+#   mw: X-Trace: yes
+use "http"
+
+def route_handler(hid: str, req: str) -> str:
+    if http_eq(hid, "show_user"):
+        uid = http_req_param(req, "id")
+        r = http_resp_new(200, "")
+        qv = http_query_get(http_req_query(req), "q")
+        js = concat("{\"id\":\"", concat(uid, concat("\",\"q\":\"", concat(qv, "\"}" ))))
+        r = http_resp_json(r, js)
+        return r
+    if http_eq(hid, "files"):
+        r = http_resp_new(200, "")
+        r = http_resp_text(r, concat("x=", http_query_get(http_req_query(req), "x")))
+        return r
+    return http_error(404, "nf")
+
+def build_routes() -> str:
+    t = ""
+    t = http_router_add(t, "GET", "/users/:id", "show_user")
+    t = http_router_add(t, "GET", "/files/*", "files")
+    return t
+
+# 中间件：包装 next，在响应上追加一个头
+def mw_trace(next: fn(str) -> str) -> fn(str) -> str:
+    return fn(req: str) -> str:
+        resp = next(req)
+        return http_resp_header(resp, "X-Trace", "yes")
+
+def base_app(req: str) -> str:
+    routes = build_routes()
+    return http_dispatch(routes, route_handler, req)
+
+def app_entry(req: str) -> str:
+    chain = mw_trace(base_app)
+    return chain(req)
+
+def demo():
+    routes = build_routes()
+    req = http_parse_request("GET /users/42?q=%E4%B8%AD+%E6%96%87 HTTP/1.1\r\nHost: demo\r\nConnection: keep-alive\r\n\r\n")
+    m = http_route_match(routes, http_req_method(req), http_req_path(req))
+    req = dict_put(req, "params", dict_get(m, "params"))
+    resp = http_dispatch(routes, route_handler, req)
+    print(http_req_method(req), http_req_path(req), "->", dict_get(resp, "status"), dict_get(resp, "ct"), dict_get(resp, "body"))
+    m2 = http_route_match(routes, "DELETE", "/users/42")
+    print("GET /users/42 (DELETE) ->", dict_get(m2, "status"), "Allow=" + dict_get(m2, "allow"))
+    req3 = http_parse_request("GET /files/a/b.txt?x=1 HTTP/1.1\r\nHost: demo\r\n\r\n")
+    resp3 = http_dispatch(routes, route_handler, req3)
+    print(http_req_path(req3), "->", dict_get(resp3, "status"), dict_get(resp3, "ct"), dict_get(resp3, "body"))
+    req4 = http_parse_request("GET /missing HTTP/1.1\r\nHost: demo\r\n\r\n")
+    resp4 = http_dispatch(routes, route_handler, req4)
+    print(http_req_path(req4), "->", dict_get(resp4, "status"), dict_get(resp4, "body"))
+    enc = http_url_encode("a b+c")
+    dec = http_url_decode_q("a%20b%2Bc")
+    print("url:", enc, "|", dec, "|", http_query_get("q=%E4%B8%AD+%E6%96%87", "q"))
+    req5 = http_parse_request("GET /files/x?x=2 HTTP/1.1\r\nHost: demo\r\n\r\n")
+    resp5 = app_entry(req5)
+    print("mw:", http_trim(dict_get(resp5, "headers")))
+
+def main():
+    if argc() > 1:
+        if http_eq(argv(1), "serve"):
+            port = 8080
+            if argc() > 2:
+                port = s2i(argv(2))
+            print("listening on", port)
+            t = spawn http_server_run_at(port, 4, 5000, 1048576, 16384, http_app(app_entry))
+            r = http_wait_stop()
+            j = join(t)
+            print("stopped", j)
+    else:
+        demo()

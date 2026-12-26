@@ -1,0 +1,84 @@
+# struct_container.hi —— struct 装字符串/列表 + elif 链（0.1.8 修订版的回归样例）
+#
+# 这个例子专门覆盖 0.1.8 修掉的三条缺陷：
+#   K1  struct 的 [str] / [int] 字段读写
+#   K2  struct 的 str 字段原地改写
+#   K6  elif 链
+#
+# 注意：字符串字面量在 .rodata，不能 byte_put（见缺陷文档 §1 的使用约束），
+# 所以这里用 dup() 拷到堆上再改写。
+#
+# 期望输出（两端逐字一致）：
+#   ABple cart: 3 items
+#   - apple x 2
+#   - pear x 1
+#   - plum x 4
+#   total = 7
+#   level = silver
+#   name  = XBple
+
+struct Cart:
+    names: [str]
+    counts: [int]
+    n: int
+    owner: str
+
+# 把字符串拷到新分配的缓冲区（可写），调用方负责其生命周期
+def dup(s: str) -> str:
+    n = len(s)
+    out = alloc_bytes(n + 1)
+    i = 0
+    while i < n:
+        byte_put(out, i, byte(s, i))
+        i += 1
+    byte_put(out, n, 0)
+    return out
+
+def cart_new(cap: int, owner: str) -> Cart:
+    names: [str] = list_new(cap)
+    counts: [int] = list_new(cap)
+    return Cart(names, counts, 0, dup(owner))
+
+def cart_add(c: Cart, name: str, qty: int) -> Cart:
+    c.names[c.n] = dup(name)
+    c.counts[c.n] = qty
+    c.n = c.n + 1
+    return c
+
+def cart_total(c: Cart) -> int:
+    t = 0
+    i = 0
+    while i < c.n:
+        t = t + c.counts[i]
+        i += 1
+    return t
+
+def level(total: int) -> str:
+    if total >= 20:
+        return "platinum"
+    elif total >= 10:
+        return "gold"
+    elif total >= 5:
+        return "silver"
+    else:
+        return "basic"
+
+def main():
+    c = cart_new(8, "ABple")
+    c = cart_add(c, "apple", 2)
+    c = cart_add(c, "pear", 1)
+    c = cart_add(c, "plum", 4)
+
+    print(c.owner, "cart:", c.n, "items")
+    i = 0
+    while i < c.n:
+        print("-", c.names[i], "x", c.counts[i])
+        i += 1
+
+    t = cart_total(c)
+    print("total =", t)
+    print("level =", level(t))
+
+    # str 字段原地改写：把 owner 首字母 'A' 改成 'X'
+    byte_put(c.owner, 0, 88)
+    print("name  =", c.owner)

@@ -1,0 +1,16 @@
+# svg 模块示例：矢量图与柱状图
+use "svg"
+
+def main():
+    body = svg_rect(24, 24, 120, 64, "#0b6bcb")
+    body = concat(body, svg_ring(240, 56, 40, "#1ea03c", 3))
+    body = concat(body, svg_circle(240, 56, 28, "#f22424"))
+    body = concat(body, svg_line(0, 110, 360, 110, "#9aa0a6", 1))
+    body = concat(body, svg_text(24, 104, 13, "Hi <svg> & shapes", "#333333"))
+
+    bars = svg_bars([18, 42, 27, 60, 12], 300, 120, "#0b6bcb", 6)
+    body = concat(body, svg_group(bars, "translate(24,120)"))
+
+    doc = svg_doc(360, 250, body)
+    print("svg bytes", len(doc))
+    print("saved", svg_save("/tmp/svg_demo.svg", doc))

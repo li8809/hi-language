@@ -1,0 +1,43 @@
+# 回归用例：短路求值 + 嵌套 for/continue + 动态长度遍历
+# 覆盖以下修复点：
+#   1) and/or 真正短路 —— `x != 0 and 100 / x > 1` 不再触发除零
+#   2) 嵌套 for 计数器不再互相覆盖（旧版 ridx 递归重入）
+#   3) continue 不影响递增（旧版 -1 起版会把 i 卡死）
+#   4) for-in 用运行时 len()，数组按实参传入后仍能遍历
+
+def sum_skip(a: [int]) -> int:
+    s = 0
+    for x in a:
+        if x < 0:
+            continue
+        s += x
+    return s
+
+def main():
+    a: [int] = list_new(0)
+    if len(a) > 0 and a[0] > 0:
+        print("has")
+    else:
+        print("empty")
+
+    x = 0
+    if x != 0 and 100 / x > 1:
+        print("div")
+    else:
+        print("nodiv")
+
+    s = 0
+    for i in range(3):
+        for j in range(4):
+            if j == 2:
+                continue
+            s += i * 10 + j
+        s += 1000
+    print("nested =", s)
+
+    b: [int] = list_new(5)
+    k = 0
+    while k < 5:
+        b[k] = k * 3 - 2
+        k += 1
+    print("sum_skip =", sum_skip(b))

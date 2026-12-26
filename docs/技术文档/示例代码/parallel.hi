@@ -1,0 +1,48 @@
+# Hi 并发扩展示例：原子计数 + 并行 for（v1.0.0）
+# 基于 pthread 真 OS 线程，真多核并行。
+
+def work(h: int, iters: int) -> int:
+    # 8 个线程并发累加同一个原子计数器
+    i = 0
+    while i < iters:
+        atomic_add(h, 1)
+        i += 1
+    return 0
+
+def main():
+    # ---- 1. 原子计数基础操作 ----
+    h = atomic_new(0)
+    print(atomic_add(h, 5))     # 加 5，返回新值：5
+    print(atomic_load(h))       # 读：5
+    atomic_store(h, 0)          # 归零
+
+    # ---- 2. spawn/join 并发累加（8 线程 × 10 万 = 80 万）----
+    t1 = spawn work(h, 100000)
+    t2 = spawn work(h, 100000)
+    t3 = spawn work(h, 100000)
+    t4 = spawn work(h, 100000)
+    t5 = spawn work(h, 100000)
+    t6 = spawn work(h, 100000)
+    t7 = spawn work(h, 100000)
+    t8 = spawn work(h, 100000)
+    join(t1)
+    join(t2)
+    join(t3)
+    join(t4)
+    join(t5)
+    join(t6)
+    join(t7)
+    join(t8)
+    print(atomic_load(h))       # 精确 800000，无丢失更新
+
+    # ---- 3. parallel for 并行区间循环（自动分 8 片）----
+    atomic_store(h, 0)
+    parallel for i in 100000:
+        atomic_add(h, 1)
+    print(atomic_load(h))       # 精确 100000
+
+    # ---- 4. parallel for 求和：0+1+...+999 ----
+    atomic_store(h, 0)
+    parallel for i in 1000:
+        atomic_add(h, i)
+    print(atomic_load(h))       # 499500

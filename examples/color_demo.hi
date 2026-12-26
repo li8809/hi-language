@@ -1,0 +1,31 @@
+# color 模块示例：调色板、混合、HSV、终端色块
+use "color"
+
+def main():
+    print("== 打包与解析 ==")
+    c = rgb(11, 107, 203)
+    print(rgb_hex(c), rgb_hex_upper(c))
+    print(hex_rgb("#0b6bcb"), hex_rgb("#abc"), hex_rgb("nope"))
+    print("rgb", color_r(c), color_g(c), color_b(c))
+
+    print("== 亮度与派生色 ==")
+    print("gray", color_gray(c))
+    print("invert", rgb_hex(color_invert(c)))
+    print("lighten30", rgb_hex(color_lighten(c, 30)))
+    print("darken40", rgb_hex(color_darken(c, 40)))
+    print("blend50", rgb_hex(color_blend(rgb(0, 0, 0), rgb(255, 255, 255), 50)))
+
+    print("== HSV ==")
+    print(rgb_hex(hsv_rgb(210, 95, 80)))
+    print(color_hue(c), color_sat(c), color_val(c))
+
+    print("== 距离与 CSS ==")
+    print(color_distance(rgb(0, 0, 0), rgb(255, 255, 255)))
+    print(color_css(c))
+
+    print("== 彩虹调色板 ==")
+    pal = rainbow_list(6)
+    i = 0
+    while i < 6:
+        print(i, rgb_hex(pal[i]))
+        i += 1

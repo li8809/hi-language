@@ -1,0 +1,24 @@
+# json 模块示例：序列化（写出）+ 嵌套路径读取
+#
+# 0.1.7 在原有「按 key 取值」之上补齐了写出能力：
+#   json_quote / json_num / json_true_false / json_null
+#   json_array / json_object
+# 以及点分路径读取：json_path / json_path_str
+use "json"
+
+def main():
+    # —— 构造 JSON 对象 ——
+    kvs = ["name", json_quote("hi"), "version", json_quote("0.1.7"), "stars", json_num(42)]
+    obj = json_object(kvs)
+    print(obj)
+
+    # —— 构造数组 ——
+    tags = json_array([json_quote("lang"), json_quote("compiler")])
+    print(tags)
+
+    # —— 嵌套读取：a.b[2] 语法 ——
+    doc = "{\"project\": {\"meta\": {\"tags\": [\"a\", \"b\", \"c\"], \"id\": 7}}}"
+    print(json_path_str(clone(doc), "project.meta.tags[1]"))
+    print(json_path(clone(doc), "project.meta.id"))
+    print(json_path(clone(doc), "project.meta.tags[2]"))
+    print(json_count(clone(doc)))

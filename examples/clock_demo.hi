@@ -1,0 +1,20 @@
+# clock + random 示例（0.1.3 新增）：真实时间与系统熵源播种
+# clock.hi 通过 extern 调用 C 的 time/getpid/clock，提供真实运行时值。
+# 这些值两端不会逐字相同，故用布尔断言验证（而非数值逐字对比）。
+
+use "clock"
+use "random"
+
+def main():
+    # 真实 Unix 时间戳（秒）
+    t = now_epoch()
+    print(t > 1600000000)
+    # 真实时间 HHMMSS 编码
+    hms = now_hms()
+    print(hms >= 0)
+    print(hms < 240000)
+    # 系统熵种子 → 播种 PRNG
+    seed = entropy_seed()
+    r = rng_below(seed, 100)
+    print(r >= 0)
+    print(r < 100)

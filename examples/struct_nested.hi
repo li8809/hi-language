@@ -1,0 +1,81 @@
+# struct_nested.hi —— 0.1.8 修订新增：struct 字段嵌套 struct（K7）+ 整体复制（K8）
+#
+# 覆盖：
+#   1) 三层嵌套（Order → Item → Sku）的构造、跨函数传参与读改写
+#   2) 嵌套构造实参（Item(Sku(...), n) 直接写在 return 里）
+#   3) 函数体内 `copy = o` 整体复制（逐字段复制，互不影响）
+#   4) 嵌套字段的原地修改后原样返回
+#   5) 嵌套字段整体当值：x = o.item.sku、price_of(o.item.sku)
+
+struct Sku:
+    code: int
+    name: str
+    price: int
+
+struct Item:
+    sku: Sku
+    qty: int
+
+struct Order:
+    item: Item
+    seq: int
+
+def make_sku(code: int, name: str, price: int) -> Sku:
+    return Sku(code, name, price)
+
+def make_item(code: int, name: str, price: int, qty: int) -> Item:
+    return Item(Sku(code, name, price), qty)
+
+def make_order(code: int, name: str, price: int, qty: int, seq: int) -> Order:
+    return Order(Item(Sku(code, name, price), qty), seq)
+
+def price_of(sk: Sku) -> int:
+    return sk.price
+
+def copy_sku(sk: Sku) -> Sku:
+    t = sk
+    return t
+
+def total(o: Order) -> int:
+    return o.item.sku.price * o.item.qty
+
+def rename(o: Order, nm: str) -> Order:
+    r = o
+    r.item.sku.name = nm
+    return r
+
+def main():
+    o = make_order(1001, "pen", 3, 4, 7)
+    print(o.item.sku.code)
+    print(o.item.sku.name)
+    print(o.item.sku.price)
+    print(o.item.qty)
+    print(o.seq)
+    print(total(o))
+
+    # 整体复制：改副本不影响原件
+    c = o
+    c.item.qty = 9
+    print(o.item.qty)
+    print(total(c))
+
+    # 函数内复制 + 嵌套字段写
+    d = rename(o, "marker")
+    print(d.item.sku.name)
+    print(o.item.sku.name)
+    print(total(d))
+
+    # 嵌套字段整体当值（复合名解析）
+    s2 = o.item.sku
+    print(s2.name)
+    print(price_of(o.item.sku))
+    s3 = copy_sku(o.item.sku)
+    print(s3.code)
+
+    # 单层嵌套单独走一遍
+    it = make_item(2002, "cap", 5, 2)
+    print(it.sku.name)
+    print(it.qty)
+    sk = make_sku(3003, "tie", 8)
+    print(sk.name)
+    print(sk.price)

@@ -1,0 +1,15 @@
+# 结构体示例：点坐标与向量加法
+
+struct Point:
+    x: int
+    y: int
+
+def add(a: Point, b: Point) -> Point:
+    return Point(a.x + b.x, a.y + b.y)
+
+def main():
+    p = Point(1, 2)
+    q = Point(3, 4)
+    r = add(p, q)
+    print(r.x)
+    print(r.y)

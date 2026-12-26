@@ -1,0 +1,143 @@
+# Hi APP 示例 —— 便签应用（0.1.11 / #15 APP 壳 + 原生桥）
+#
+# 演示：
+#   - app_info / app_platform / app_shell：读取壳与应用元数据
+#   - app_store_get / app_store_set / app_store_remove：持久键值存储（落盘 store.json）
+#   - app_file_write / app_file_read / app_file_exists / app_file_remove：沙箱文件（数据目录 files/）
+#   - app_clipboard_set / app_clipboard_get：剪贴板
+#   - app_notify：系统通知（写入 notifications.log）
+#   - app_last_error：区分失败原因（例如 manifest 未授予 store 权限）
+#   - 与 ui 组件协作：状态用信号驱动视图重渲染
+#
+# 构建与运行（双端均可）：
+#   bin/hi_v0.1.15  app build examples/app_notes.hi -o dist_notes
+#   bin/hi_v0.1.15  app run   dist_notes --no-open        # 或 hi app run examples/app_notes.hi
+#   bin/hic_v0.1.15    app build examples/app_notes.hi -o dist_notes_hic
+#   bin/hic_v0.1.15    app run   dist_notes_hic --no-open
+#
+# 也可以用 `web build` 在纯浏览器里打开：app_has_shell()==0，页面提示调用失败原因。
+
+use "dom"
+use "ui"
+use "app"
+
+def an_slice(s: str, start: int, end: int) -> str:
+    out = ""
+    i = start
+    while i < end:
+        out = out + char(byte(s, i))
+        i += 1
+    return out
+
+def an_info_lines(info: str) -> str:
+    # "key=value" 每行一条 -> <li>
+    n = len(info)
+    out = ""
+    start = 0
+    i = 0
+    while i <= n:
+        if i == n or byte(info, i) == 10:
+            if i > start:
+                line = an_slice(info, start, i)
+                out = out + "<li>" + ui_esc(line) + "</li>"
+            start = i + 1
+        i += 1
+    return out
+
+def an_view(info: str, env_line: str, note_len: str, status: str) -> str:
+    out = "<section class='card'>"
+    out = out + "<h2>应用信息</h2><ul class='info' id='info'>" + an_info_lines(info) + "</ul>"
+    out = out + "<p class='meta' id='meta'>" + ui_esc(env_line) + "</p>"
+    out = out + "<div class='ops'>"
+    out = out + "<button class='save' id='b-save'>保存到 store</button>"
+    out = out + "<button class='export' id='b-export'>导出文件</button>"
+    out = out + "<button class='load' id='b-load'>读取文件</button>"
+    out = out + "<button class='copy' id='b-copy'>复制到剪贴板</button>"
+    out = out + "<button class='notify' id='b-notify'>发通知</button>"
+    out = out + "<button class='clear' id='b-clear'>清空</button>"
+    out = out + "</div>"
+    out = out + "<p class='status' id='status'>" + ui_esc(status) + "</p>"
+    out = out + "<p class='meta'>store 中笔记长度: <b id='stored-len'>" + note_len + "</b></p>"
+    out = out + "</section>"
+    return out
+
+def main():
+    info_sig = ui_signal(app_info())
+    env_sig = ui_signal("shell=" + app_shell() + " · platform=" + app_platform())
+    note0 = app_store_get("note")
+
+    ta = dom_query("#note")
+    if ta != 0:
+        dom_set_value(ta, note0)
+
+    p = app_platform()
+    if app_has_shell() == 0:
+        p = "web（无 APP 壳）"
+    status = ui_signal("就绪 · 运行环境: " + p)
+    stored_len = ui_signal(i2s(len(note0)))
+
+    view = fn(_x: int) -> str: an_view(ui_get(info_sig), ui_get(env_sig), ui_get(stored_len), ui_get(status))
+
+    on_save = fn(_el: int) -> void:
+        inp = dom_query("#note")
+        txt = dom_value(inp)
+        r = app_store_set("note", txt)
+        if r == 1:
+            ui_set(stored_len, i2s(len(txt)))
+            ui_set(status, "已保存到 store（" + i2s(len(txt)) + " 字符）")
+        else:
+            ui_set(status, "保存失败: " + app_last_error())
+
+    on_export = fn(_el: int) -> void:
+        inp = dom_query("#note")
+        txt = dom_value(inp)
+        r = app_file_write("notes/note.txt", txt)
+        if r == 1:
+            ex = app_file_exists("notes/note.txt")
+            ui_set(status, "已导出 notes/note.txt（存在=" + i2s(ex) + "）")
+        else:
+            ui_set(status, "导出失败: " + app_last_error())
+
+    on_load = fn(_el: int) -> void:
+        s = app_file_read("notes/note.txt")
+        if len(s) == 0 and len(app_last_error()) > 0:
+            ui_set(status, "读取失败: " + app_last_error())
+        else:
+            inp = dom_query("#note")
+            dom_set_value(inp, s)
+            ui_set(status, "已从 notes/note.txt 读取 " + i2s(len(s)) + " 字符")
+
+    on_copy = fn(_el: int) -> void:
+        inp = dom_query("#note")
+        txt = dom_value(inp)
+        r = app_clipboard_set(txt)
+        if r == 1:
+            back = app_clipboard_get()
+            ui_set(status, "剪贴板=" + ui_esc(back))
+        else:
+            ui_set(status, "复制失败: " + app_last_error())
+
+    on_notify = fn(_el: int) -> void:
+        r = app_notify("Hi Notes", "笔记已保存")
+        if r == 1:
+            ui_set(status, "已发送通知")
+        else:
+            ui_set(status, "通知失败: " + app_last_error())
+
+    on_clear = fn(_el: int) -> void:
+        r = app_store_remove("note")
+        if r == 1:
+            ui_set(stored_len, "0")
+            inp = dom_query("#note")
+            dom_set_value(inp, "")
+            ui_set(status, "已清空 store 与输入框")
+        else:
+            ui_set(status, "清空失败: " + app_last_error())
+
+    ui_mount("#app", view)
+    ui_on("#app", "button.save", "click", on_save)
+    ui_on("#app", "button.export", "click", on_export)
+    ui_on("#app", "button.load", "click", on_load)
+    ui_on("#app", "button.copy", "click", on_copy)
+    ui_on("#app", "button.notify", "click", on_notify)
+    ui_on("#app", "button.clear", "click", on_clear)

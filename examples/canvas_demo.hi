@@ -1,0 +1,62 @@
+# canvas 模块示例：纯 Hi 软件光栅画布，导出 PPM 与单文件 HTML
+#
+# 画布是 [int]：槽 0 宽、槽 1 高、槽 2 起为像素（0xRRGGBB）。
+# 绘制函数都「接收画布并返回画布」，故写作 cv = canvas_xxx(cv, ...)。
+# 重复绘制（如柱状图）请用 canvas_rects / canvas_rects_c 一次画完——
+# 在循环里反复 cv = canvas_rect(cv, ...) 会被所有权检查判为二次移动。
+use "canvas"
+use "color"
+use "io"
+
+def main():
+    cv = canvas_new(320, 200)
+    print("canvas", cv[0], cv[1])
+
+    cv = canvas_fill(cv, rgb(250, 250, 252))
+
+    # 背景网格（四条 1px 横线）
+    grid = [0, 0, 320, 1, 0, 50, 320, 1, 0, 100, 320, 1, 0, 150, 320, 1]
+    cv = canvas_rects(cv, grid, rgb(226, 230, 236))
+
+    # 柱状图：先把每个柱子的矩形与颜色算进数组，一次调用画完
+    bars = [40, 96, 64, 132, 28, 78]
+    coords: [int] = list_new(24)
+    cols: [int] = list_new(6)
+    i = 0
+    while i < 6:
+        coords[i * 4] = 20 + i * 50
+        coords[i * 4 + 1] = 180 - bars[i]
+        coords[i * 4 + 2] = 34
+        coords[i * 4 + 3] = bars[i]
+        cols[i] = hsv_rgb(200 + i * 12, 72, 82)
+        i += 1
+    cv = canvas_rects_c(cv, coords, cols)
+
+    # 标题条与装饰
+    cv = canvas_rect(cv, 20, 14, 280, 3, rgb(11, 107, 203))
+    cv = canvas_ring(cv, 286, 32, 12, rgb(242, 36, 36))
+    cv = canvas_line(cv, 20, 180, 300, 180, rgb(90, 96, 106))
+
+    print("grid", cv[2 + 50 * 320 + 10] == rgb(226, 230, 236))
+    print("bar", cv[2 + 175 * 320 + 30] == hsv_rgb(200, 72, 82))
+    print("bg", cv[2 + 10 * 320 + 10] == rgb(250, 250, 252))
+
+    # 内置 5x7 点阵文字：标题 + 每个柱子顶部的数值标签。
+    # 注意不能写成循环里的 cv = canvas_text(cv, ...)：Hi 的数组是 move 类型，
+    # 同一变量在循环中反复传参会触发"二次移动"错误。逐个调用即可。
+    cv = canvas_text(cv, 24, 22, "HI CANVAS 0.1.7", rgb(30, 36, 46), 2)
+    cv = canvas_text(cv, 20, 168 - bars[0], i2s(bars[0]), rgb(30, 36, 46), 1)
+    cv = canvas_text(cv, 70, 168 - bars[1], i2s(bars[1]), rgb(30, 36, 46), 1)
+    cv = canvas_text(cv, 120, 168 - bars[2], i2s(bars[2]), rgb(30, 36, 46), 1)
+    cv = canvas_text(cv, 170, 168 - bars[3], i2s(bars[3]), rgb(30, 36, 46), 1)
+    cv = canvas_text(cv, 220, 168 - bars[4], i2s(bars[4]), rgb(30, 36, 46), 1)
+    cv = canvas_text(cv, 270, 168 - bars[5], i2s(bars[5]), rgb(30, 36, 46), 1)
+    # 半透明高亮条（alpha=60），验证混合正确
+    cv = canvas_rect_blend(cv, 20, 182, 280, 12, rgb(11, 107, 203), 60)
+    print("textw", canvas_text_width("HI CANVAS 0.1.7", 2))
+    print("texth", canvas_text_height(2))
+
+    cv = canvas_to_ppm(cv, "/tmp/canvas_demo.ppm")
+    print("ppm", file_size("/tmp/canvas_demo.ppm"))
+    cv = canvas_to_html(cv, "/tmp/canvas_demo.html", "Hi canvas")
+    print("html", file_size("/tmp/canvas_demo.html"))

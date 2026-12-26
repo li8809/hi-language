@@ -1,0 +1,42 @@
+# struct_return_local.hi —— 在返回 struct 的函数体里构造/复制 struct
+#
+# 覆盖 0.1.8 修订版补的一处展开缺口：返回 struct 的函数体内
+# `r = make(...)` 这类赋值旧版不会被展开，调用方拿到全 0。
+#
+# 期望输出（两端逐字一致）：
+#   base = 1 x
+#   copy = 1 y
+#   count = 1
+
+struct Box:
+    label: str
+    n: int
+
+def make(label: str, n: int) -> Box:
+    s = dup(label)
+    return Box(s, n)
+
+def rename(b: Box, label: str) -> Box:
+    # 函数体内先构造一个新的 struct，再返回它
+    r = make(label, b.n)
+    return r
+
+def count(b: Box) -> int:
+    return b.n
+
+def dup(s: str) -> str:
+    n = len(s)
+    out = alloc_bytes(n + 1)
+    i = 0
+    while i < n:
+        byte_put(out, i, byte(s, i))
+        i += 1
+    byte_put(out, n, 0)
+    return out
+
+def main():
+    a = make("x", 1)
+    print("base =", a.n, a.label)
+    b = rename(a, "y")
+    print("copy =", b.n, b.label)
+    print("count =", count(b))

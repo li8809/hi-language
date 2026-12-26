@@ -1,0 +1,27 @@
+# match 语句示例（降级为嵌套 if/else）
+enum Color:
+    RED
+    GREEN
+    BLUE
+
+def classify(n: int) -> int:
+    match n:
+        case 0:
+            return 10
+        case 1:
+            return 20
+        case _:
+            return 99
+
+def main():
+    print(classify(0))
+    print(classify(1))
+    print(classify(7))
+    c = Color.GREEN
+    match c:
+        case Color.RED:
+            print("red")
+        case Color.GREEN:
+            print("green")
+        case _:
+            print("other")

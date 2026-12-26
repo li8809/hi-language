@@ -1,0 +1,39 @@
+# 标准库综合示例：string / convert / math / list / io
+use "string"
+use "convert"
+use "math"
+use "list"
+use "io"
+
+def main():
+    # ---- string ----
+    print(str_contains("hello world", "world"))
+    print(str_find("hello world", "world"))
+    sub = str_sub("abcdef", 2, 3)
+    print(sub)
+    free_str(sub)
+
+    # ---- convert ----（返回动态串，用完 free_str）
+    h = to_hex(255)
+    print(h)
+    free_str(h)
+    t = to_str(123)
+    print(t)
+    free_str(t)
+
+    # ---- math ----
+    print(factorial(6))
+    print(gcd(48, 18))
+    print(sum_to(100))
+    print(fabs(-2.75))
+
+    # ---- list ----
+    nums = [5, 3, 8, 1]
+    print(index_of(clone(nums), 8))
+    print(average(clone(nums)))
+    ls = list_str(nums)
+    print(ls)
+    free_str(ls)
+
+    # ---- io ----
+    print(write_int("/tmp/hi_stdlib_full.txt", 42))

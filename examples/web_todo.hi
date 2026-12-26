@@ -1,0 +1,239 @@
+# Hi Web 示例 —— 极简 Todo 应用（0.1.10 / #14 Web 绑定层 + 前端组件框架）
+#
+# 演示：
+#   - 信号 ui_signal / ui_get / ui_set + 组件 ui_mount：数据变化自动重渲染
+#   - 事件委托 ui_on：列表重绘后按钮仍可点击（增 / 删 / 切换完成）
+#   - hash 路由：全部 / 未完成 / 已完成（#/all、#/active、#/done）
+#   - localStorage 持久化
+#   - 模板转义 ui_esc（防止用户输入注入 HTML）
+#
+# 构建（同时支持 Rust hi 与自举 hic）：
+#   bin/hi_v0.1.15  web build examples/web_todo.hi -o dist_todo
+#   bin/hic_v0.1.15 web build examples/web_todo.hi -o dist_todo_hic
+# 然后用静态服务器打开 index.html（页面模板取自同目录 web_todo.html）。
+
+use "dom"
+use "ui"
+
+# ============================================================================
+# 字符串工具（不依赖其它标准库模块，避免 hic use 展开重复）
+# ============================================================================
+
+def tw_slice(s: str, start: int, end: int) -> str:
+    out = ""
+    i = start
+    while i < end:
+        out = out + char(byte(s, i))
+        i += 1
+    return out
+
+# 把输入里的制表符/换行替换为空格，保证单条记录一行
+def tw_clean(s: str) -> str:
+    n = len(s)
+    out = ""
+    i = 0
+    while i < n:
+        c = byte(s, i)
+        if c == 9:
+            out = out + " "
+        elif c == 10:
+            out = out + " "
+        elif c == 13:
+            out = out + " "
+        else:
+            out = out + char(c)
+        i += 1
+    return out
+
+# 记录格式：每行 "done(0|1)\ttext"，记录之间用换行分隔
+
+def tw_count(items: str) -> int:
+    m = len(items)
+    if m == 0:
+        return 0
+    n = 1
+    i = 0
+    while i < m:
+        if byte(items, i) == 10:
+            n += 1
+        i += 1
+    return n
+
+def tw_line(items: str, idx: int) -> str:
+    m = len(items)
+    if m == 0:
+        return ""
+    cur = 0
+    start = 0
+    i = 0
+    while i < m:
+        if byte(items, i) == 10:
+            if cur == idx:
+                return tw_slice(items, start, i)
+            cur += 1
+            start = i + 1
+        i += 1
+    if cur == idx:
+        return tw_slice(items, start, m)
+    return ""
+
+def tw_flag(line: str) -> str:
+    m = len(line)
+    i = 0
+    while i < m:
+        if byte(line, i) == 9:
+            return tw_slice(line, 0, i)
+        i += 1
+    return "0"
+
+def tw_text(line: str) -> str:
+    m = len(line)
+    i = 0
+    while i < m:
+        if byte(line, i) == 9:
+            return tw_slice(line, i + 1, m)
+        i += 1
+    return line
+
+def tw_join(lines: str, add: str) -> str:
+    if len(lines) == 0:
+        return add
+    return lines + "\n" + add
+
+def tw_add(items: str, text: str) -> str:
+    return tw_join(items, "0\t" + text)
+
+def tw_set_flag(items: str, idx: int, flag: str) -> str:
+    n = tw_count(items)
+    out = ""
+    i = 0
+    while i < n:
+        line = tw_line(items, i)
+        if i == idx:
+            out = tw_join(out, flag + "\t" + tw_text(line))
+        else:
+            out = tw_join(out, line)
+        i += 1
+    return out
+
+def tw_del(items: str, idx: int) -> str:
+    n = tw_count(items)
+    out = ""
+    i = 0
+    while i < n:
+        if i != idx:
+            out = tw_join(out, tw_line(items, i))
+        i += 1
+    return out
+
+def tw_remaining(items: str) -> int:
+    n = tw_count(items)
+    rem = 0
+    i = 0
+    while i < n:
+        if tw_flag(tw_line(items, i)) == "0":
+            rem += 1
+        i += 1
+    return rem
+
+# ============================================================================
+# 视图（纯函数：状态字符串 + 过滤条件 -> HTML）
+# ============================================================================
+
+def tw_filter_of(route: str) -> str:
+    if route == "/active":
+        return "active"
+    if route == "/done":
+        return "done"
+    return "all"
+
+def tw_filter_cls(cur: str, want: str) -> str:
+    if cur == want:
+        return "f on"
+    return "f"
+
+def tw_view(items: str, filt: str) -> str:
+    n = tw_count(items)
+    out = "<nav class='filters'>"
+    out = out + "<a class='" + tw_filter_cls(filt, "all") + "' href='#/all'>全部</a>"
+    out = out + "<a class='" + tw_filter_cls(filt, "active") + "' href='#/active'>未完成</a>"
+    out = out + "<a class='" + tw_filter_cls(filt, "done") + "' href='#/done'>已完成</a>"
+    out = out + "</nav><ul class='list'>"
+    i = 0
+    shown = 0
+    while i < n:
+        line = tw_line(items, i)
+        done = 0
+        if tw_flag(line) == "1":
+            done = 1
+        keep = 1
+        if filt == "active":
+            if done == 1:
+                keep = 0
+        if filt == "done":
+            if done == 0:
+                keep = 0
+        if keep == 1:
+            shown += 1
+            cls = "item"
+            mark = "[ ]"
+            if done == 1:
+                cls = "item done"
+                mark = "[x]"
+            idxs = i2s(i)
+            out = out + "<li class='" + cls + "'>"
+            out = out + "<button class='toggle' data-idx='" + idxs + "'>" + mark + "</button>"
+            out = out + "<span class='txt'>" + ui_esc(tw_text(line)) + "</span>"
+            out = out + "<button class='del' data-idx='" + idxs + "'>删除</button>"
+            out = out + "</li>"
+        i += 1
+    out = out + "</ul>"
+    if shown == 0:
+        out = out + "<p class='empty'>暂无条目</p>"
+    out = out + "<p class='summary'>剩余 " + i2s(tw_remaining(items)) + " 项 / 共 " + i2s(n) + " 项（当前视图：" + filt + "）</p>"
+    return out
+
+# ============================================================================
+# 入口
+# ============================================================================
+
+def main():
+    items = ui_signal(dom_storage_get("hi_todo_items"))
+    filt = ui_signal(tw_filter_of(ui_route()))
+
+    view = fn(_x: int) -> str: tw_view(ui_get(items), ui_get(filt))
+
+    on_add = fn(_el: int) -> void:
+        inp = dom_query("#new")
+        txt = tw_clean(dom_value(inp))
+        if len(txt) > 0:
+            nv = tw_add(ui_get(items), txt)
+            ui_set(items, nv)
+            dom_storage_set("hi_todo_items", nv)
+            dom_set_value(inp, "")
+
+    on_toggle = fn(el: int) -> void:
+        idx = s2i(dom_attr(el, "data-idx"))
+        cur = ui_get(items)
+        line = tw_line(cur, idx)
+        nf = "1"
+        if tw_flag(line) == "1":
+            nf = "0"
+        nv = tw_set_flag(cur, idx, nf)
+        ui_set(items, nv)
+        dom_storage_set("hi_todo_items", nv)
+
+    on_del = fn(el: int) -> void:
+        idx = s2i(dom_attr(el, "data-idx"))
+        nv = tw_del(ui_get(items), idx)
+        ui_set(items, nv)
+        dom_storage_set("hi_todo_items", nv)
+
+    on_route = fn(_p: int) -> void:
+        ui_set(filt, tw_filter_of(ui_route()))
+
+    ui_mount("#app", view)
+    ui_on("#app", "button.toggle", "click", on_toggle)
+    ui_on("#app", "button.del", "click", on_del)
+    dom_on(dom_query("#add"), "click", on_add)
+    ui_on_route(on_route)
